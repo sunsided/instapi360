@@ -359,8 +359,15 @@ fn parse_file_parts(v: &Value) -> Vec<FilePart> {
             .iter()
             .filter_map(|it| {
                 let url = as_str(it, &["download_url", "downloadUrl", "url", "downloadPath"])?;
-                let name = as_str(it, &["fileName", "file_name", "name"])
-                    .unwrap_or_else(|| url.rsplit('/').next().unwrap_or("part").to_string());
+                let name = as_str(it, &["fileName", "file_name", "name"]).unwrap_or_else(|| {
+                    // Never derive a name from the query string: it carries the signature.
+                    let path = url.split(['?', '#']).next().unwrap_or("");
+                    path.rsplit('/')
+                        .next()
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or("part")
+                        .to_string()
+                });
                 let size = as_u64(it, &["fileSize", "size", "mediaSize"]).unwrap_or(0);
                 let md5 = as_str(it, &["md5", "fileMd5", "coverMd5"]);
                 Some(FilePart {
@@ -462,4 +469,17 @@ fn parse_media_page(v: &Value, cursor: &PageCursor) -> Result<MediaPage> {
         _ => None,
     };
     Ok(MediaPage { items, total, next })
+}
+
+#[cfg(test)]
+mod part_tests {
+    use super::*;
+
+    #[test]
+    fn fallback_name_excludes_signed_query() {
+        let v = serde_json::json!({"paths":[{"url":"https://x.example/a/VID_1.insv?Expires=1&Signature=SECRET","size":5}]});
+        let parts = parse_file_parts(&v);
+        assert_eq!(parts[0].file_name, "VID_1.insv");
+        assert!(!parts[0].file_name.contains("SECRET"));
+    }
 }
