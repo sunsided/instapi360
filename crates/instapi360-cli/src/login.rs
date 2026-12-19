@@ -48,8 +48,7 @@ pub async fn run(store: &FileSessionStore) -> Result<()> {
 fn private_temp_dir() -> Result<PathBuf> {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
+        .map_or(0, |d| d.subsec_nanos());
     let dir =
         std::env::temp_dir().join(format!("instapi360-cdp-{}-{nanos:08x}", std::process::id()));
     let mut builder = std::fs::DirBuilder::new();
