@@ -1,10 +1,11 @@
-//! The HTTP client: header assembly, signed request dispatch, envelope
+//! The HTTP client: header assembly, authenticated request dispatch, envelope
 //! decoding, and the account/media/download endpoint methods.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::redirect::Policy;
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -13,7 +14,6 @@ use crate::config::ClientConfig;
 use crate::error::{Error, Result};
 use crate::model::*;
 use crate::session::Session;
-use crate::signing::Signer;
 
 /// A "pc"+32-hex trace id, derived from a per-request seed (splitmix64 twice).
 fn trace_hex(seed: u64) -> String {
@@ -29,11 +29,11 @@ fn trace_hex(seed: u64) -> String {
 /// Async client for the Insta360 cloud API.
 #[derive(Clone)]
 pub struct Client {
+    /// Plain client for CDN downloads (no API headers, default redirects).
     http: reqwest::Client,
+    /// Client for API calls, which carry the session token.
+    api: reqwest::Client,
     cfg: ClientConfig,
-    /// Retained for the share-link endpoints (the only ones that HMAC-sign).
-    #[allow(dead_code)]
-    signer: Signer,
     /// Account/app API host (`/account/*`, `/app/*`).
     base: String,
     /// Cloud media API host (`/cloud/service/*`) — a different host.
@@ -44,38 +44,44 @@ pub struct Client {
 impl Client {
     /// Construct a client from config. Fails only if the TLS/HTTP stack can't
     /// be built.
+    ///
+    /// A stalled connection fails after the read timeout instead of hanging;
+    /// the timeout is per read, so long downloads are not cut off.
     pub fn new(cfg: ClientConfig) -> Result<Self> {
-        let http = reqwest::Client::builder()
-            .user_agent(cfg.user_agent.clone())
-            .build()?;
-        let signer = Signer::new(&cfg);
+        let builder = || {
+            reqwest::Client::builder()
+                .user_agent(cfg.user_agent.clone())
+                .connect_timeout(Duration::from_secs(30))
+                .read_timeout(Duration::from_secs(120))
+        };
+        let http = builder().build()?;
+        let api = builder().redirect(api_redirect_policy()).build()?;
         let base = cfg.region.openapi_base().to_string();
         let cloud_base = cfg.region.cloud_base().to_string();
+        // Random start, so trace ids differ between runs.
+        let seed = {
+            use std::hash::{BuildHasher, Hasher};
+            std::collections::hash_map::RandomState::new()
+                .build_hasher()
+                .finish()
+        };
         Ok(Client {
             http,
-            signer,
+            api,
             base,
             cloud_base,
             cfg,
-            nonce_seed: std::sync::Arc::new(AtomicU64::new(0)),
+            nonce_seed: std::sync::Arc::new(AtomicU64::new(seed)),
         })
     }
 
     /// Access the underlying reqwest client (used by the download path for the
-    /// OSS GET, which is *not* an API-signed request).
+    /// OSS GET, which carries no API headers).
     pub fn http(&self) -> &reqwest::Client {
         &self.http
     }
 
-    #[allow(dead_code)]
-    fn now_unix() -> i64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0)
-    }
-
-    /// Assemble the standard identity + auth + signing headers for an API call.
+    /// Assemble the standard identity + auth headers for an API call.
     fn build_headers(&self, session: Option<&Session>) -> Result<HeaderMap> {
         let mut h = HeaderMap::new();
         let mut put = |name: &str, val: &str| -> Result<()> {
@@ -83,9 +89,9 @@ impl Client {
                 return Ok(());
             }
             let n = HeaderName::from_bytes(name.as_bytes())
-                .map_err(|e| Error::Signing(format!("bad header name {name}: {e}")))?;
+                .map_err(|e| Error::Header(format!("bad header name {name}: {e}")))?;
             let v = HeaderValue::from_str(val)
-                .map_err(|e| Error::Signing(format!("bad header value for {name}: {e}")))?;
+                .map_err(|e| Error::Header(format!("bad header value for {name}: {e}")))?;
             h.insert(n, v);
             Ok(())
         };
@@ -124,7 +130,7 @@ impl Client {
         body: Option<Value>,
     ) -> Result<T> {
         let headers = self.build_headers(session)?;
-        let mut req = self.http.request(method, url).headers(headers);
+        let mut req = self.api.request(method, url).headers(headers);
         if !query.is_empty() {
             req = req.query(query);
         }
@@ -206,7 +212,6 @@ impl Client {
         let expires_at = jwt_exp(&d.token);
         Ok(Session {
             user_token: d.token,
-            refresh_token: session.refresh_token.clone(),
             expires_at,
             user_id: session.user_id.clone(),
         })
@@ -262,6 +267,27 @@ impl Client {
         }
         Ok(parts)
     }
+}
+
+/// API requests carry the session token in custom headers, which reqwest does
+/// not strip on a redirect: only follow redirects to Insta360 HTTPS hosts.
+fn api_redirect_policy() -> Policy {
+    Policy::custom(|attempt| {
+        let url = attempt.url();
+        let trusted = url.scheme() == "https" && url.host_str().is_some_and(is_insta360_host);
+        if !trusted {
+            attempt.stop()
+        } else if attempt.previous().len() >= 10 {
+            attempt.error("too many redirects")
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
+/// `insta360.com` or one of its subdomains.
+fn is_insta360_host(host: &str) -> bool {
+    host == "insta360.com" || host.ends_with(".insta360.com")
 }
 
 // ----- lenient JSON parsers (shapes vary across API versions) -----
@@ -534,6 +560,97 @@ mod part_tests {
         assert_eq!(parse_file_parts(&v)[0].md5, None);
         let v = serde_json::json!({"paths":[{"url":"https://x/a/VID_1.insv","size":5,"fileMd5":"0123456789abcdef0123456789abcdef"}]});
         assert!(parse_file_parts(&v)[0].md5.is_some());
+    }
+
+    #[test]
+    fn insta360_hosts() {
+        assert!(is_insta360_host("openapi-g.insta360.com"));
+        assert!(is_insta360_host("insta360.com"));
+        assert!(!is_insta360_host("evilinsta360.com"));
+        assert!(!is_insta360_host("insta360.com.evil.net"));
+    }
+
+    #[tokio::test]
+    async fn api_redirect_to_foreign_host_does_not_send_token() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let foreign = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let foreign_addr = foreign.local_addr().unwrap();
+        let foreign_hit = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let hit = foreign_hit.clone();
+        tokio::spawn(async move {
+            let (mut sock, _) = foreign.accept().await.unwrap();
+            hit.store(true, Ordering::SeqCst);
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            let body = r#"{"code":0,"data":{}}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        });
+        let api = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api_addr = api.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = api.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{foreign_addr}/steal\r\nContent-Length: 0\r\n\r\n"
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let client = Client::new(ClientConfig::windows(crate::Region::Global)).unwrap();
+        let session = Session::from_token("SECRET");
+        let r: Result<Value> = client
+            .request(
+                Method::GET,
+                &format!("http://{api_addr}/x"),
+                Some(&session),
+                &[],
+                None,
+            )
+            .await;
+        assert!(r.is_err());
+        assert!(
+            !foreign_hit.load(Ordering::SeqCst),
+            "redirect target must not be contacted"
+        );
+    }
+
+    #[test]
+    fn media_page_next_cursor() {
+        let items = |n: usize| -> Vec<Value> {
+            (0..n)
+                .map(|i| serde_json::json!({"mediaId": format!("m{i}")}))
+                .collect()
+        };
+        let next = |v: Value, page: u32| {
+            let c = PageCursor { page, count: 2 };
+            parse_media_page(&v, &c).unwrap().next.map(|n| n.page)
+        };
+        // Total known: more pages until page * count reaches it.
+        assert_eq!(
+            next(serde_json::json!({"list": items(2), "totalCount": 5}), 1),
+            Some(2)
+        );
+        assert_eq!(
+            next(serde_json::json!({"list": items(1), "totalCount": 5}), 3),
+            None
+        );
+        assert_eq!(
+            next(serde_json::json!({"list": [], "totalCount": 5}), 2),
+            None
+        );
+        // Total unknown: a full page means there may be more, a short one ends.
+        assert_eq!(next(serde_json::json!({"list": items(2)}), 1), Some(2));
+        assert_eq!(next(serde_json::json!({"list": items(1)}), 2), None);
+        // Bare array shape.
+        let page = parse_media_page(&Value::Array(items(2)), &PageCursor::first(2)).unwrap();
+        assert_eq!(page.items.len(), 2);
     }
 
     #[test]

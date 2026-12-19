@@ -1,5 +1,6 @@
 //! File-backed [`SessionStore`] and config-dir helpers for the CLI.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use instapi360_cloud::{Result as CloudResult, Session, SessionStore};
@@ -22,26 +23,68 @@ impl AppConfig {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(path, serde_json::to_vec_pretty(self).unwrap_or_default())
+        write_private(path, &serde_json::to_vec_pretty(self)?)
     }
 }
 
-/// Best-effort detect the host's primary MAC as a MAC-format equipment code.
-/// Any stable value is accepted by the API; this avoids hardcoding a real one.
-pub fn detect_equipment_code() -> Option<String> {
-    let iface_dir = std::fs::read_dir("/sys/class/net").ok()?;
-    let mut macs: Vec<String> = iface_dir
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_name() != "lo")
-        .filter_map(|e| std::fs::read_to_string(e.path().join("address")).ok())
-        .map(|s| s.trim().to_uppercase())
-        .filter(|m| m.len() == 17 && m != "00:00:00:00:00:00")
-        .collect();
-    macs.sort();
-    macs.into_iter().next()
+/// Write `bytes` to `path` via a temp file and a rename, so a crash never
+/// leaves a half-written file. On unix the file is readable by the owner only.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    // A stale temp file may carry looser permissions: never reuse it.
+    let _ = std::fs::remove_file(&tmp);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&tmp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, path)
+}
+
+/// Restrict an existing file to its owner (files written by older versions
+/// were world-readable). No-op off unix.
+fn make_private(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path)?.permissions().mode();
+        if mode & 0o077 != 0 {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+/// A random, locally administered MAC-format equipment code. The API accepts
+/// any stable value; a random one avoids sending a real hardware id.
+pub fn generate_equipment_code() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    // RandomState is seeded from OS randomness; mixing in the time only adds
+    // uniqueness. Not a secret, so no crypto RNG is needed.
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        h.write_u128(d.as_nanos());
+    }
+    let mut b = h.finish().to_be_bytes();
+    b[0] = (b[0] & 0xFE) | 0x02; // unicast, locally administered
+    b[..6]
+        .iter()
+        .map(|x| format!("{x:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
 }
 
 /// Stores the session as JSON under the user's config dir.
@@ -62,6 +105,7 @@ impl SessionStore for FileSessionStore {
     fn load(&self) -> CloudResult<Option<Session>> {
         match std::fs::read(&self.path) {
             Ok(bytes) => {
+                make_private(&self.path)?;
                 let s: Session = serde_json::from_slice(&bytes)?;
                 Ok(Some(s))
             }
@@ -71,11 +115,7 @@ impl SessionStore for FileSessionStore {
     }
 
     fn save(&self, session: &Session) -> CloudResult<()> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let bytes = serde_json::to_vec_pretty(session)?;
-        std::fs::write(&self.path, bytes)?;
+        write_private(&self.path, &serde_json::to_vec_pretty(session)?)?;
         Ok(())
     }
 
@@ -154,11 +194,48 @@ mod tests {
     }
 
     #[test]
-    fn detected_equipment_code_is_mac_shaped() {
-        if let Some(m) = detect_equipment_code() {
-            assert_eq!(m.len(), 17);
-            assert_eq!(m, m.to_uppercase());
-            assert_ne!(m, "00:00:00:00:00:00");
+    fn session_file_is_private_and_replaced_atomically() {
+        let dir = tmp("perm");
+        let p = dir.join("session.json");
+        // A stale, world-readable temp file must not be reused.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("session.json.tmp"), b"stale").unwrap();
+        let store = FileSessionStore::new(p.clone());
+        store.save(&Session::from_token("a")).unwrap();
+        store.save(&Session::from_token("b")).unwrap();
+        assert_eq!(store.load().unwrap().unwrap().user_token, "b");
+        assert!(!dir.join("session.json.tmp").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&p).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loading_tightens_an_old_world_readable_session_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp("old");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("session.json");
+        std::fs::write(&p, br#"{"user_token":"t"}"#).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o664)).unwrap();
+        FileSessionStore::new(p.clone()).load().unwrap().unwrap();
+        let mode = std::fs::metadata(&p).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn generated_equipment_code_is_random_local_mac() {
+        let m = generate_equipment_code();
+        assert_eq!(m.len(), 17);
+        assert_eq!(m.matches(':').count(), 5);
+        let first = u8::from_str_radix(&m[..2], 16).unwrap();
+        assert_eq!(first & 0x03, 0x02, "unicast + locally administered");
+        assert_ne!(m, generate_equipment_code());
     }
 }

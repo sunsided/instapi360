@@ -110,14 +110,12 @@ impl PageCursor {
     }
 }
 
-/// Authenticated account profile (subset we need).
-#[derive(Debug, Clone, Deserialize)]
+/// Authenticated account profile (subset we need). Parsed by hand in
+/// `Client::profile`, because the API's overlapping keys defeat serde aliases.
+#[derive(Debug, Clone)]
 pub struct Profile {
-    #[serde(alias = "userId", alias = "ins_user_id")]
     pub user_id: Option<String>,
-    #[serde(alias = "userEmail", alias = "email")]
     pub email: Option<String>,
-    #[serde(alias = "userName", alias = "username", alias = "nickname")]
     pub name: Option<String>,
 }
 
@@ -148,15 +146,5 @@ mod tests {
     #[test]
     fn media_id_displays_raw() {
         assert_eq!(MediaId("abc".into()).to_string(), "abc");
-    }
-
-    #[test]
-    fn profile_aliases() {
-        let p: Profile =
-            serde_json::from_str(r#"{"userId":"u","userEmail":"e","nickname":"n"}"#).unwrap();
-        assert_eq!(
-            (p.user_id.as_deref(), p.email.as_deref(), p.name.as_deref()),
-            (Some("u"), Some("e"), Some("n"))
-        );
     }
 }
