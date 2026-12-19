@@ -45,3 +45,37 @@ pub trait SessionStore: Send + Sync {
     fn save(&self, session: &Session) -> crate::Result<()>;
     fn clear(&self) -> crate::Result<()>;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_token_and_expiry_boundary() {
+        let mut s = Session::from_token("t");
+        assert_eq!(s.user_token, "t");
+        assert!(!s.is_expired(i64::MAX), "unknown expiry is not expired");
+        s.expires_at = Some(100);
+        assert!(!s.is_expired(99));
+        assert!(s.is_expired(100));
+        assert!(s.is_expired(101));
+    }
+
+    #[test]
+    fn json_round_trip() {
+        let mut s = Session::from_token("t");
+        s.refresh_token = Some("r".into());
+        s.expires_at = Some(5);
+        s.user_id = Some("u".into());
+        let back: Session = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(
+            (
+                back.user_token,
+                back.refresh_token,
+                back.expires_at,
+                back.user_id
+            ),
+            ("t".into(), Some("r".into()), Some(5), Some("u".into()))
+        );
+    }
+}

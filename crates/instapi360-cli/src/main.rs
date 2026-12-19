@@ -45,6 +45,7 @@ enum RegionArg {
     Global,
     Cn,
     Test,
+    Us,
 }
 
 impl From<RegionArg> for Region {
@@ -53,6 +54,7 @@ impl From<RegionArg> for Region {
             RegionArg::Global => Region::Global,
             RegionArg::Cn => Region::Cn,
             RegionArg::Test => Region::Test,
+            RegionArg::Us => Region::Us,
         }
     }
 }
@@ -83,6 +85,11 @@ enum Command {
         /// Fetch and print all pages, not just the first.
         #[arg(long)]
         all: bool,
+    },
+    /// Print the files of one media item (`file_name<TAB>size<TAB>md5`), never the signed URLs. Downloads nothing.
+    Parts {
+        /// A `mediaId`.
+        media_id: String,
     },
     /// Download directly from a resolved CDN resourceKey URL (bypasses the API).
     /// Useful today: paste a SOURCE_URL from the app's download.db.
@@ -292,6 +299,27 @@ async fn main() -> Result<()> {
                 }
             }
             eprintln!("{shown} item(s) listed");
+        }
+
+        Command::Parts { media_id } => {
+            let session = ensure_fresh(&client, &store).await?;
+            let parts = client
+                .resolve_download(&session, &MediaId(media_id.clone()))
+                .await
+                .context("resolving parts")?;
+            for p in parts {
+                let name: String = p
+                    .file_name
+                    .chars()
+                    .map(|c| if c.is_control() { '_' } else { c })
+                    .collect();
+                println!(
+                    "{}\t{}\t{}",
+                    name,
+                    p.size,
+                    p.md5.unwrap_or_else(|| "-".into())
+                );
+            }
         }
 
         Command::DownloadUrl { url, out, resume } => {

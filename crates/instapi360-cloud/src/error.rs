@@ -55,3 +55,51 @@ impl Error {
         matches!(self, Error::Auth(_))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_auth_errors_are_auth() {
+        assert!(Error::Auth("x".into()).is_auth());
+        assert!(!Error::Api {
+            code: 1,
+            message: "m".into()
+        }
+        .is_auth());
+        assert!(!Error::Signing("s".into()).is_auth());
+    }
+
+    #[test]
+    fn messages() {
+        assert_eq!(
+            Error::Api {
+                code: 7,
+                message: "m".into()
+            }
+            .to_string(),
+            "api error 7: m"
+        );
+        assert_eq!(
+            Error::Partial {
+                got: 1,
+                expected: 2
+            }
+            .to_string(),
+            "partial download: got 1 of 2 bytes"
+        );
+        let c = Error::Checksum {
+            file: "f".into(),
+            expected: "a".into(),
+            got: "b".into(),
+        };
+        assert!(c.to_string().contains("f") && c.to_string().contains("expected a"));
+        let io: Error = std::io::Error::other("disk").into();
+        assert!(io.to_string().starts_with("io error"));
+        let u: Error = url::Url::parse("not a url").unwrap_err().into();
+        assert!(u.to_string().starts_with("invalid url"));
+        let d: Error = serde_json::from_str::<u8>("x").unwrap_err().into();
+        assert!(d.to_string().starts_with("decode error"));
+    }
+}

@@ -16,6 +16,8 @@ pub enum Region {
     Cn,
     /// Test environment: `openapi-test.insta360.com`.
     Test,
+    /// US (Virginia) cloud media service: account API on `openapi-g`, media on `service-va`.
+    Us,
 }
 
 impl Region {
@@ -25,6 +27,7 @@ impl Region {
             Region::Global => "https://openapi-g.insta360.com",
             Region::Cn => "https://openapi.insta360.com",
             Region::Test => "https://openapi-test.insta360.com",
+            Region::Us => "https://openapi-g.insta360.com",
         }
     }
 
@@ -38,6 +41,7 @@ impl Region {
             Region::Global => "https://service-fra.insta360.com",
             Region::Cn => "https://service.insta360.com",
             Region::Test => "https://service-test.insta360.com",
+            Region::Us => "https://service-va.insta360.com",
         }
     }
 
@@ -130,5 +134,54 @@ impl ClientConfig {
     /// True once the fields required to sign an API request are populated.
     pub fn can_sign(&self) -> bool {
         !self.app_key.is_empty() && !self.sign_key.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn us_region_hosts() {
+        assert_eq!(Region::Us.cloud_base(), "https://service-va.insta360.com");
+        assert_eq!(Region::Us.openapi_base(), Region::Global.openapi_base());
+        assert_eq!(Region::Us.mainland_flag(), "0");
+    }
+
+    #[test]
+    fn region_hosts_and_flags() {
+        assert_eq!(Region::default(), Region::Global);
+        assert_eq!(Region::Cn.openapi_base(), "https://openapi.insta360.com");
+        assert_eq!(Region::Cn.mainland_flag(), "1");
+        assert_eq!(Region::Global.mainland_flag(), "0");
+        assert_eq!(
+            Region::Test.cloud_base(),
+            "https://service-test.insta360.com"
+        );
+    }
+
+    #[test]
+    fn platform_and_config() {
+        assert_eq!(Platform::Windows.to_string(), "pc/windows");
+        assert_eq!(Platform::Android.header_value(), "android");
+        let mut c = ClientConfig::windows(Region::Us);
+        assert_eq!(c.region, Region::Us);
+        assert!(!c.can_sign());
+        c.app_key = "k".into();
+        assert!(!c.can_sign());
+        c.sign_key = "s".into();
+        assert!(c.can_sign());
+    }
+
+    #[test]
+    fn all_hosts_are_insta360_https() {
+        for r in [Region::Global, Region::Cn, Region::Test, Region::Us] {
+            for u in [r.openapi_base(), r.cloud_base()] {
+                assert!(
+                    u.starts_with("https://") && u.ends_with(".insta360.com"),
+                    "{u}"
+                );
+            }
+        }
     }
 }
