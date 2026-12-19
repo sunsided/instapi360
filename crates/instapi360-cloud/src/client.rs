@@ -664,3 +664,46 @@ mod part_tests {
         assert_eq!(s, r#"{"u":"<url>"}"#);
     }
 }
+
+/// Property tests for [`redact_urls`].
+#[cfg(test)]
+mod redact_props {
+    use proptest::prelude::*;
+
+    use super::redact_urls;
+
+    /// Text with URL pieces mixed in, so that redaction sees many shapes:
+    /// bare schemes, complete URLs, and plain text around them.
+    fn text_with_urls() -> impl Strategy<Value = String> {
+        let piece = prop_oneof![
+            "[ -~]{0,12}",
+            Just("https://".to_owned()),
+            Just("http://".to_owned()),
+            "https?://[a-z.]{1,8}/[a-zA-Z0-9?&=%/._-]{0,16}",
+        ];
+
+        prop::collection::vec(piece, 0..8).prop_map(|parts| parts.concat())
+    }
+
+    proptest! {
+        /// No `http://` or `https://` URL stays after redaction.
+        #[test]
+        fn no_url_survives(text in text_with_urls()) {
+            let out = redact_urls(&text);
+            prop_assert!(!out.contains("http://") && !out.contains("https://"), "{out:?}");
+        }
+
+        /// A second redaction changes nothing.
+        #[test]
+        fn redaction_is_idempotent(text in text_with_urls()) {
+            let once = redact_urls(&text);
+            prop_assert_eq!(redact_urls(&once), once);
+        }
+
+        /// Text without a URL scheme stays unchanged.
+        #[test]
+        fn plain_text_is_unchanged(text in "[a-zA-Z0-9 ,.;]{0,40}") {
+            prop_assert_eq!(redact_urls(&text), text);
+        }
+    }
+}

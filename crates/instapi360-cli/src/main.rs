@@ -503,9 +503,27 @@ fn sanitize(name: &str) -> String {
     }
 }
 
+/// Tests for the CLI helpers.
 #[cfg(test)]
 mod tests {
+    use std::path::{Component, Path};
+
+    use proptest::prelude::*;
+
     use super::sanitize;
+
+    proptest! {
+        /// Any name becomes exactly one normal path component, so a download
+        /// never leaves its target folder.
+        #[test]
+        fn sanitize_gives_one_normal_component(name in any::<String>()) {
+            let safe = sanitize(&name);
+            let mut components = Path::new(&safe).components();
+
+            prop_assert!(matches!(components.next(), Some(Component::Normal(_))), "{safe:?}");
+            prop_assert!(components.next().is_none(), "{safe:?}");
+        }
+    }
 
     #[test]
     fn sanitize_never_escapes_the_folder() {

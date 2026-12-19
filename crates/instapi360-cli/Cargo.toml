@@ -36,3 +36,6 @@ tracing-subscriber = { workspace = true }
 # user completes sign-in + any captcha, then read the session token back.
 chromiumoxide = { version = "0.9", default-features = false, optional = true }
 futures = { workspace = true, optional = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

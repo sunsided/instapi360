@@ -27,6 +27,8 @@ serde_json = "1"
 base64 = "0.22"
 # Errors
 thiserror = "2"
+# Testing
+proptest = "1.9.0"
 # CLI
 clap = { version = "4", features = ["derive", "env"] }
 anyhow = "1"
