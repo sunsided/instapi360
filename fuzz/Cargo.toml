@@ -1,0 +1,60 @@
+[package]
+name = "instapi360-cloud-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+# A separate workspace: keeps the nightly-only fuzz crate out of the root build.
+[workspace]
+
+# A copy of the root lint table: `workspace = true` does not reach this separate workspace.
+[lints.rust]
+missing_docs = "warn"
+# Safe by default. If a crate needs unsafe, use "deny" here instead and scope
+# #[expect(unsafe_code, reason = "...")] to the smallest item (forbid cannot be overridden).
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+mod_module_files = "deny"
+missing_docs_in_private_items = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+cognitive_complexity = "warn"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "allow"
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.instapi360-cloud]
+path = "../crates/instapi360-cloud"
+features = ["fuzzing"]
+
+[[bin]]
+name = "api_json"
+path = "fuzz_targets/api_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jwt"
+path = "fuzz_targets/jwt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "redact"
+path = "fuzz_targets/redact.rs"
+test = false
+doc = false
+bench = false

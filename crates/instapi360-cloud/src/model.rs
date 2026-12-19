@@ -11,10 +11,13 @@ use serde::{Deserialize, Serialize};
 /// across versions, and both `errInfo`/`msg` for the message; accept all.
 #[derive(Debug, Deserialize)]
 pub struct Envelope<T> {
+    /// The result code (`code` or `errCode`). `0` or `None` means success.
     #[serde(alias = "errCode")]
     pub code: Option<i64>,
+    /// The result message (`message`, `msg` or `errInfo`), if any.
     #[serde(alias = "errInfo", alias = "msg", alias = "message")]
     pub message: Option<String>,
+    /// The payload. Some successful calls send no payload.
     pub data: Option<T>,
 }
 
@@ -65,9 +68,11 @@ pub struct FilePart {
 /// A logical cloud media asset (may span multiple [`FilePart`]s).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Media {
+    /// The cloud id (`mediaId`). Use it for detail and download requests.
     pub id: MediaId,
     /// Display / base name (`mediaName`).
     pub name: String,
+    /// The kind, from the file extension or the API's `mediaType`.
     pub kind: MediaKind,
     /// Original size in bytes summed across parts (`downOriginalSize`).
     pub size_original: u64,
@@ -82,6 +87,7 @@ pub struct Media {
 /// One page of a media listing plus the cursor to fetch the next page.
 #[derive(Debug, Clone)]
 pub struct MediaPage {
+    /// The media items on this page, in API order. Items without an id are dropped.
     pub items: Vec<Media>,
     /// Total item count reported by the API (`totalCount`), if present.
     pub total: Option<u64>,
@@ -99,9 +105,17 @@ pub struct PageCursor {
 }
 
 impl PageCursor {
+    /// The cursor for page 1, with `count` items for each page.
+    #[must_use]
     pub fn first(count: u32) -> Self {
         PageCursor { page: 1, count }
     }
+
+    /// The cursor for the page after this one, with the same page size.
+    ///
+    /// The page number cannot overflow in practice: a listing stops at the
+    /// API's total, which is far below `u32::MAX` pages.
+    #[must_use]
     pub fn next(&self) -> Self {
         PageCursor {
             page: self.page + 1,
@@ -114,8 +128,11 @@ impl PageCursor {
 /// `Client::profile`, because the API's overlapping keys defeat serde aliases.
 #[derive(Debug, Clone)]
 pub struct Profile {
+    /// The account id (`userId` and similar keys), if the API sends one.
     pub user_id: Option<String>,
+    /// The account email address, if the API sends one.
     pub email: Option<String>,
+    /// The display name (`nickName` and similar keys), if the API sends one.
     pub name: Option<String>,
 }
 

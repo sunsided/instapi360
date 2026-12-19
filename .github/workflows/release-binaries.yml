@@ -1,0 +1,155 @@
+# Release binaries: on the binary crate's release tag, build auditable binaries per target (always
+# including a static linux-musl build), extract a CycloneDX SBOM from each binary, attest binary,
+# SBOM and archive (public repos), and attach the archives to the GitHub Release.
+# docs/binaries.md. Action refs are tags here; pin with scripts/pin-actions.py.
+name: Binaries
+
+on:
+  push:
+    tags:
+      # The shared workspace tag (vX.Y.Z), plus SemVer pre-releases.
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+  # Re-release an existing tag with this workflow: re-running the tag's run uses the workflow
+  # stored at the tag, so a broken one could never be fixed.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and upload (for example v1.2.3)
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  BIN: instapi360
+  CRATE: instapi360-cli
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, archive: tar.gz }
+          # Always ship a static musl build: runs on any Linux, regardless of glibc version.
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, archive: tar.gz, cross: true }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, archive: tar.gz }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, archive: tar.gz, cross: true }
+          - { target: aarch64-apple-darwin, os: macos-latest, archive: tar.gz }
+          - { target: x86_64-apple-darwin, os: macos-latest, archive: tar.gz }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, archive: zip, exe: .exe }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master # zizmor: ignore[ref-version-mismatch]
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - if: matrix.cross
+        uses: taiki-e/setup-cross-toolchain-action@be8cad6b026df20e8391bf21ae06f34a569cf34a # v1.46.1
+        with:
+          target: ${{ matrix.target }}
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: cargo-auditable
+      - name: Build (cargo auditable embeds the dependency tree)
+        run: cargo auditable build --release --locked -p "$CRATE" --bin "$BIN" --target "$TARGET"
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: Extract the SBOM from the binary
+        run: |
+          cargo install --locked auditable2cdx@0.1.2
+          mkdir -p dist
+          cp "target/$TARGET/release/$BIN$EXE" dist/
+          auditable2cdx "dist/$BIN$EXE" > dist/sbom.json
+          # actions/attest requires a CycloneDX serialNumber, which auditable2cdx omits to stay
+          # reproducible. A UUIDv5 of the binary's SHA-256 keeps it reproducible.
+          # Windows runners may lack python3, hence the fallback.
+          python=$(command -v python3 || command -v python)
+          "$python" - "dist/$BIN$EXE" dist/sbom.json "dist/$BIN.cdx.json" <<'PY'
+          import hashlib, json, sys, uuid
+          binary, source, target = sys.argv[1:]
+          with open(binary, "rb") as f:
+              digest = hashlib.sha256(f.read()).hexdigest()
+          with open(source) as f:
+              sbom = json.load(f)
+          sbom["serialNumber"] = uuid.uuid5(uuid.NAMESPACE_URL, "sha256:" + digest).urn
+          with open(target, "w") as f:
+              json.dump(sbom, f)
+          PY
+          rm dist/sbom.json
+        env:
+          TARGET: ${{ matrix.target }}
+          EXE: ${{ matrix.exe }}
+      - name: Attest the binary (build provenance)
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/${{ env.BIN }}${{ matrix.exe }}
+      - name: Attest the binary's SBOM
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/${{ env.BIN }}${{ matrix.exe }}
+          sbom-path: dist/${{ env.BIN }}.cdx.json
+      - name: Package
+        id: package
+        run: |
+          name="$BIN-$TAG-$TARGET"
+          cp README.md dist/ 2>/dev/null || true
+          cp -r LICENSES dist/ 2>/dev/null || true
+          if [ "$ARCHIVE" = zip ]; then
+            (cd dist && 7z a -tzip "../$name.zip" .)
+          else
+            tar -czf "$name.tar.gz" -C dist .
+          fi
+          echo "file=$name.$ARCHIVE" >> "$GITHUB_OUTPUT"
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ matrix.archive }}
+      - name: Attest the archive
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.package.outputs.file }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ steps.package.outputs.file }}
+          if-no-files-found: error
+
+  upload:
+    name: attach to release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Upload to the GitHub Release (created by release-plz; wait for it)
+        run: |
+          for _ in $(seq 1 30); do
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && break
+            sleep 10
+          done
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

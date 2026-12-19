@@ -15,6 +15,7 @@ pub struct AppConfig {
 }
 
 impl AppConfig {
+    /// Reads the config at `path`. A missing or corrupt file gives the default config.
     pub fn load(path: &Path) -> Self {
         std::fs::read(path)
             .ok()
@@ -22,6 +23,11 @@ impl AppConfig {
             .unwrap_or_default()
     }
 
+    /// Writes the config to `path`, owner-only and atomic (see [`write_private`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the config cannot be encoded or written.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         write_private(path, &serde_json::to_vec_pretty(self)?)
     }
@@ -89,13 +95,17 @@ pub fn generate_equipment_code() -> String {
 
 /// Stores the session as JSON under the user's config dir.
 pub struct FileSessionStore {
+    /// The session file, normally `<config dir>/session.json`.
     path: PathBuf,
 }
 
 impl FileSessionStore {
+    /// A store for the session file at `path`. Nothing is read or written yet.
     pub fn new(path: PathBuf) -> Self {
         FileSessionStore { path }
     }
+
+    /// The path of the session file.
     pub fn path(&self) -> &std::path::Path {
         &self.path
     }

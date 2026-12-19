@@ -2,21 +2,22 @@
 //!
 //! The Insta360 sign-in page is a reCAPTCHA-gated SPA, so credential login can't
 //! be replayed headlessly. Instead we drive a *real* browser via the Chrome
-//! DevTools Protocol: the user signs in (and solves any captcha) in the window,
+//! `DevTools` Protocol: the user signs in (and solves any captcha) in the window,
 //! and we read the resulting session token from the page's storage/cookies, then
 //! persist it. From there the session renews itself (see `refresh`).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{anyhow, bail, Context, Result};
-use chromiumoxide::browser::{Browser, BrowserConfig};
+use anyhow::{Context, Result, anyhow, bail};
 use chromiumoxide::Page;
+use chromiumoxide::browser::{Browser, BrowserConfig};
 use futures::StreamExt;
-use instapi360_cloud::{session_token_exp, Session, SessionStore};
+use instapi360_cloud::{Session, SessionStore, session_token_exp};
 
 use crate::store::FileSessionStore;
 
+/// The Insta360 Studio sign-in page that the browser opens.
 const LOGIN_URL: &str =
     "https://cloud.insta360.com/account/studio_login/?v=2&studio_language=English";
 
@@ -47,8 +48,7 @@ pub async fn run(store: &FileSessionStore) -> Result<()> {
 fn private_temp_dir() -> Result<PathBuf> {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
+        .map_or(0, |d| d.subsec_nanos());
     let dir =
         std::env::temp_dir().join(format!("instapi360-cdp-{}-{nanos:08x}", std::process::id()));
     let mut builder = std::fs::DirBuilder::new();

@@ -3,7 +3,7 @@ name = "instapi360-cli"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.85"  # chromiumoxide 0.9 (the default `login` feature) needs 1.85
 license.workspace = true
 repository.workspace = true
 readme.workspace = true
@@ -14,6 +14,9 @@ categories = ["command-line-utilities", "multimedia::video"]
 [[bin]]
 name = "instapi360"
 path = "src/main.rs"
+
+[lints]
+workspace = true
 
 [features]
 # Browser-assisted `login` — pulls a Chrome/CDP automation dependency. On by
@@ -36,3 +39,6 @@ tracing-subscriber = { workspace = true }
 # user completes sign-in + any captcha, then read the session token back.
 chromiumoxide = { version = "0.9", default-features = false, optional = true }
 futures = { workspace = true, optional = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

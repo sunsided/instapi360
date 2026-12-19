@@ -12,6 +12,13 @@ description = "Async client library for the Insta360 cloud: list and download yo
 categories = ["api-bindings", "multimedia::video"]
 documentation = "https://docs.rs/instapi360-cloud"
 
+[lints]
+workspace = true
+
+[features]
+# Exposes the parsers to the fuzz targets in fuzz/. Not part of the stable API.
+fuzzing = []
+
 [dependencies]
 tokio = { workspace = true, features = ["rt", "io-util", "macros", "time"] }
 reqwest = { workspace = true }
@@ -22,4 +29,5 @@ base64 = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+proptest = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }

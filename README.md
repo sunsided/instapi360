@@ -1,5 +1,36 @@
 # instapi360
 
+[![CI](https://github.com/sunsided/instapi360/actions/workflows/ci.yml/badge.svg)](https://github.com/sunsided/instapi360/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/sunsided/instapi360/graph/badge.svg)](https://codecov.io/gh/sunsided/instapi360)
+[![crates.io](https://img.shields.io/crates/v/instapi360-cli.svg)](https://crates.io/crates/instapi360-cli)
+[![docs.rs](https://img.shields.io/docsrs/instapi360-cloud)](https://docs.rs/instapi360-cloud)
+[![MSRV](https://img.shields.io/crates/msrv/instapi360-cloud)](https://crates.io/crates/instapi360-cloud)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](https://github.com/sunsided/instapi360#license)
+[![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://github.com/rust-secure-code/safety-dance/)
+
+<!-- START doctoc generated TOC please keep comment here to allow auto update -->
+<!-- DON'T EDIT THIS SECTION, INSTEAD RE-RUN doctoc TO UPDATE -->
+
+- [Workspace](#workspace)
+- [Install](#install)
+- [Minimum supported Rust version](#minimum-supported-rust-version)
+- [Build & test](#build--test)
+- [Usage](#usage)
+- [Signing in](#signing-in)
+  - [Browser login (recommended)](#browser-login-recommended)
+  - [Manual token import (no browser)](#manual-token-import-no-browser)
+  - [Staying signed in](#staying-signed-in)
+  - [Signing out](#signing-out)
+  - [Troubleshooting](#troubleshooting)
+- [How it works](#how-it-works)
+- [Design](#design)
+- [Roadmap](#roadmap)
+- [License](#license)
+- [Contributing](#contributing)
+- [Naming](#naming)
+
+<!-- END doctoc generated TOC please keep comment here to allow auto update -->
+
 A small Rust library (`instapi360-cloud`) and CLI (`instapi360`) to access **your
 own** Insta360 cloud media from the command line: sign in with your existing
 session, list your uploads, and download the **original** camera files
@@ -19,8 +50,23 @@ session, list your uploads, and download the **original** camera files
 ## Workspace
 | crate | role |
 |-------|------|
-| `instapi360-cloud` | Async client library: auth, list, resolve, download. rustls-only, I/O injected by the caller (portable, no filesystem assumptions in the core). |
-| `instapi360-cli`   | The `instapi360` binary over the library. |
+| [![instapi360-cloud](https://img.shields.io/crates/v/instapi360-cloud.svg?label=instapi360-cloud)](https://crates.io/crates/instapi360-cloud) | Async client library: auth, list, resolve, download. rustls-only, I/O injected by the caller (portable, no filesystem assumptions in the core). |
+| [![instapi360-cli](https://img.shields.io/crates/v/instapi360-cli.svg?label=instapi360-cli)](https://crates.io/crates/instapi360-cli) | The `instapi360` binary over the library. |
+
+## Install
+```sh
+cargo install --locked instapi360-cli
+```
+
+Prebuilt binaries for Linux (x86_64/aarch64, glibc and static musl), macOS and
+Windows are attached to each [GitHub Release](https://github.com/sunsided/instapi360/releases). Every archive
+carries an SBOM and a build provenance attestation; verify a download with:
+```sh
+gh attestation verify <archive> --repo sunsided/instapi360
+```
+
+## Minimum supported Rust version
+`instapi360-cloud`: Rust 1.83. `instapi360-cli`: Rust 1.85, because the browser login (`chromiumoxide`) needs it. The MSRV may rise in a minor release when a dependency or a language feature needs it; the changelog says so.
 
 ## Build & test
 ```sh
@@ -122,7 +168,12 @@ can be embedded in other apps — desktop or mobile — not just this CLI.
 - Media metadata (camera, timestamps, gyro/immersion data) surfaced in `list`.
 
 ## License
-Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option.
+Licensed under either of [MIT](https://github.com/sunsided/instapi360/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/sunsided/instapi360/blob/main/LICENSE-APACHE) at your option (`MIT OR Apache-2.0`).
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+
+## Contributing
+See [CONTRIBUTING.md](https://github.com/sunsided/instapi360/blob/main/CONTRIBUTING.md) for the setup, the checks and the commit style.
 
 ## Naming
 `instapi360` is a working name and may change; it is not an official product name.

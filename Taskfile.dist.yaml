@@ -3,11 +3,30 @@ version: '3'
 # Task runner for the instapi360 workspace (https://taskfile.dev).
 # Run `task` with no args to list tasks. Override the build profile with
 # PROFILE=release, e.g. `task build PROFILE=release`.
+# Keep `ci` in sync with .github/workflows/ci.yml: same checks, same flags.
+
+includes:
+  fuzz:
+    taskfile: fuzz/Taskfile.dist.yaml
+    dir: fuzz
+    optional: true
 
 vars:
   PROFILE: '{{ .PROFILE | default "debug" }}'
   PROFILE_FLAG: '{{ if eq .PROFILE "release" }}--release{{ end }}'
   BIN: instapi360-cli
+  # Prefer cargo-nextest when installed; fall back to cargo test.
+  NEXTEST:
+    sh: cargo nextest --version >/dev/null 2>&1 && echo yes || echo no
+  # Doctests need a library target; binary-only crates have none.
+  HAS_LIB:
+    sh: cargo metadata --no-deps --format-version 1 | grep -qE '"kind":\[[^]]*"(lib|rlib|proc-macro)"' && echo yes || echo no
+  # Branching model checked by lint:branch: github (main + feature/) or gitflow.
+  BRANCH_FLOW: github
+
+env:
+  # Newer nextest fails when a crate has no tests; warn instead (ignored by older versions).
+  NEXTEST_NO_TESTS: warn
 
 tasks:
   default:
@@ -16,12 +35,13 @@ tasks:
     silent: true
 
   build:
-    desc: Compile the whole workspace (PROFILE=debug|release)
+    desc: Build all targets in the workspace (PROFILE=debug|release), then the fuzz targets
     preconditions:
       - sh: command -v cargo
-        msg: "cargo not found — install Rust from https://rustup.rs/"
+        msg: "cargo not found - install Rust from https://rustup.rs/"
     cmds:
-      - cargo build --workspace --all-targets {{.PROFILE_FLAG}}
+      - cargo build --workspace --all-targets --all-features {{.PROFILE_FLAG}} {{.CLI_ARGS}}
+      - task: fuzz:build
 
   build:release:
     desc: Compile the workspace in release mode
@@ -33,80 +53,221 @@ tasks:
     desc: "Run the instapi360 CLI (pass args after --, e.g. task run -- list --all)"
     preconditions:
       - sh: command -v cargo
-        msg: "cargo not found — install Rust from https://rustup.rs/"
+        msg: "cargo not found - install Rust from https://rustup.rs/"
     cmds:
       - cargo run -p {{.BIN}} {{.PROFILE_FLAG}} -- {{.CLI_ARGS}}
 
   test:
-    desc: "Run the test suite (pass args after --, e.g. task test -- signing)"
-    preconditions:
-      - sh: command -v cargo
-        msg: "cargo not found — install Rust from https://rustup.rs/"
+    desc: Run tests (nextest if installed, cargo test otherwise), then doctests
     cmds:
-      - cargo test --workspace {{.CLI_ARGS}}
+      - cmd: cargo nextest run --workspace --all-features {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "yes" ]'
+      - cmd: cargo test --workspace --all-targets --all-features {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "no" ]'
+      - task: test:doc
+
+  test:doc:
+    desc: Run doctests (nextest does not run them; skipped for binary-only crates)
+    aliases: [test:docs]
+    cmds:
+      - cmd: cargo test --workspace --all-features --doc
+        if: '[ "{{.HAS_LIB}}" = "yes" ]'
+
+  test:prop:
+    desc: Run property tests with a high case count (PROPTEST_CASES, default 10000)
+    env:
+      PROPTEST_CASES: '{{.PROPTEST_CASES | default "10000"}}'
+    cmds:
+      # A nested `task` process inherits env; `task: test` would not.
+      - task test
 
   fmt:
-    desc: Format all code
+    desc: Format all Rust sources
     aliases: [format]
     preconditions:
       - sh: cargo fmt --version >/dev/null 2>&1
-        msg: "rustfmt not found — rustup component add rustfmt"
+        msg: "rustfmt not found - rustup component add rustfmt"
     cmds:
       - cargo fmt --all
+      - task: fuzz:fmt
 
   fmt:check:
     desc: Check formatting without modifying files
     preconditions:
       - sh: cargo fmt --version >/dev/null 2>&1
-        msg: "rustfmt not found — rustup component add rustfmt"
+        msg: "rustfmt not found - rustup component add rustfmt"
     cmds:
       - cargo fmt --all --check
 
   lint:
-    desc: Lint with clippy (warnings are errors)
+    desc: Run all linters
+    cmds:
+      - task: lint:clippy
+      - task: lint:separators
+      - task: lint:readme
+      - task: lint:typos
+      - task: lint:mermaid
+      - task: lint:actions
+
+  lint:clippy:
+    desc: Clippy (pedantic, warnings as errors)
     preconditions:
       - sh: cargo clippy --version >/dev/null 2>&1
-        msg: "clippy not found — rustup component add clippy"
+        msg: "clippy not found - rustup component add clippy"
     cmds:
-      - cargo clippy --workspace --all-targets -- -D warnings
+      - cargo clippy --workspace --all-targets --all-features -- -D warnings
 
   lint:fix:
-    desc: Lint and apply clippy's automatic fixes
+    desc: Auto-fix clippy findings and typos, then format (review the diff)
     aliases: [fix]
     preconditions:
       - sh: cargo clippy --version >/dev/null 2>&1
-        msg: "clippy not found — rustup component add clippy"
+        msg: "clippy not found - rustup component add clippy"
+      - sh: command -v typos
+        msg: "typos not found - cargo install --locked typos-cli"
     cmds:
-      - cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged -- -D warnings
+      - cargo clippy --workspace --all-targets --all-features --fix --allow-dirty --allow-staged
+      - typos --write-changes
+      - task: fmt
+
+  lint:separators:
+    desc: Fail on `// ----` style separator comments (split the file into modules instead)
+    cmds:
+      - "! grep -rnE --include='*.rs' --exclude-dir=target --exclude-dir=.git '^[[:space:]]*//+[[:space:]]*[-=*#~_/]{4,}' ."
+
+  lint:readme:
+    desc: Fail on relative links or images in README files (crates.io needs absolute URLs)
+    cmds:
+      # `if` instead of `! a | b`: Task's shell does not negate pipelines like bash does.
+      - |
+        if grep -rnoE --include='README.md' --exclude-dir=target --exclude-dir=.git '(\]\(|src=")[^)"]*' . \
+          | grep -vE ':(\]\(|src=")(https?://|#|mailto:)'; then
+          echo "use absolute URLs for these links"
+          exit 1
+        fi
+
+  lint:typos:
+    desc: Spell-check code and docs
+    preconditions:
+      - sh: command -v typos
+        msg: "typos not found - cargo install --locked typos-cli"
+    cmds:
+      - typos
+
+  lint:mermaid:
+    desc: Render every mermaid diagram (Markdown and doc comments) to catch broken ones
+    cmds:
+      # Passes without mermaid-cli when there are no diagrams; set MMDC to override the command.
+      - python3 scripts/lint-mermaid.py
+
+  lint:branch:
+    desc: Check the branch name against the branching model (BRANCH=..., default current)
+    cmds:
+      - sh scripts/check-branch.sh "{{.BRANCH}}" "{{.BRANCH_FLOW}}"
+
+  lint:actions:
+    desc: Lint GitHub Actions workflows (actionlint + zizmor)
+    preconditions:
+      - sh: command -v uvx
+        msg: "uvx not found - https://docs.astral.sh/uv/getting-started/installation/"
+    cmds:
+      # Run through uvx, not a local install: the snap build cannot read repos outside $HOME.
+      - uvx --from actionlint-py actionlint
+      - uvx zizmor .github/
 
   check:
-    desc: All static checks (format + lint)
+    desc: Static checks (format + lint)
     cmds:
       - task: fmt:check
       - task: lint
 
-  ci:
-    desc: Full CI sequence (static checks + tests)
+  doc:
+    desc: Build docs including private items, warnings as errors
+    aliases: [docs]
+    env:
+      RUSTDOCFLAGS: -D warnings
     cmds:
-      - task: check
-      - task: test
-
-  docs:
-    desc: Build API docs for the workspace crates
-    preconditions:
-      - sh: command -v cargo
-        msg: "cargo not found — install Rust from https://rustup.rs/"
-    cmds:
-      - cargo doc --workspace --no-deps {{.PROFILE_FLAG}}
+      - cargo doc --workspace --all-features --no-deps --document-private-items
 
   docs:open:
     desc: Build API docs and open them in the browser
     cmds:
       - cargo doc --workspace --no-deps --open
 
+  deny:
+    desc: Check advisories, licenses, bans and sources
+    preconditions:
+      - sh: cargo deny --version
+        msg: "cargo-deny not found - cargo install --locked cargo-deny"
+    cmds:
+      - cargo deny --all-features check
+
+  msrv:
+    desc: Check every crate on its declared rust-version
+    preconditions:
+      - sh: cargo hack --version
+        msg: "cargo-hack not found - cargo install --locked cargo-hack"
+    cmds:
+      - cargo hack check --rust-version --workspace --all-targets --ignore-private
+
+  semver:
+    desc: Check published library crates for semver violations
+    preconditions:
+      - sh: cargo semver-checks --version
+        msg: "cargo-semver-checks not found - cargo install --locked cargo-semver-checks"
+    cmds:
+      - cargo semver-checks --workspace
+
+  coverage:
+    desc: Coverage report (lcov.info, gitignored; HTML with -- --html)
+    preconditions:
+      - sh: cargo llvm-cov --version
+        msg: "cargo-llvm-cov not found - cargo install --locked cargo-llvm-cov"
+    cmds:
+      - cmd: cargo llvm-cov nextest --workspace --all-features --lcov --output-path lcov.info {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "yes" ]'
+      - cmd: cargo llvm-cov --workspace --all-features --lcov --output-path lcov.info {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "no" ]'
+
+  bench:
+    desc: "Run benchmarks (criterion flags after --: task bench -- --quick)"
+    cmds:
+      # --bench '*': only [[bench]] targets (--benches would include lib harnesses that reject criterion flags).
+      - cargo bench --workspace --bench '*' -- {{.CLI_ARGS}}
+
+  dist:
+    desc: Build the release binary with cargo auditable (dependency tree embedded)
+    preconditions:
+      - sh: cargo auditable --version
+        msg: "cargo-auditable not found - cargo install --locked cargo-auditable"
+    cmds:
+      - cargo auditable build --release --locked -p {{.BIN}} {{.CLI_ARGS}}
+
+  dist:sbom:
+    desc: Write a CycloneDX SBOM extracted from the built instapi360 binary
+    preconditions:
+      - sh: command -v auditable2cdx
+        msg: "auditable2cdx not found - cargo install --locked auditable2cdx"
+    deps: [dist]
+    cmds:
+      - auditable2cdx target/release/instapi360 > target/release/instapi360.cdx.json
+
+  ci:
+    desc: Run the CI checks locally (mirrors .github/workflows/ci.yml)
+    cmds:
+      - task: lint:branch
+      - task: fmt:check
+      - task: lint
+      - task: doc
+      - task: test
+      - task: deny
+      - task: msrv
+      - task: fuzz:build
+      - task: fuzz:lint
+
   clean:
-    desc: Remove build output
-    status:
-      - test ! -d target
+    desc: Remove build output, including fuzz builds (keeps fuzz corpora and crash artifacts)
     cmds:
       - cargo clean
+      - task: fuzz:clean
+      - rm -f lcov.info
