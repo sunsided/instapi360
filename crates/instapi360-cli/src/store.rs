@@ -87,3 +87,78 @@ impl SessionStore for FileSessionStore {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("instapi360-store-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn session_store_round_trip_and_clear() {
+        let dir = tmp("rt");
+        let store = FileSessionStore::new(dir.join("nested").join("session.json"));
+        assert!(
+            store.load().unwrap().is_none(),
+            "missing file is no session"
+        );
+        let mut s = Session::from_token("t");
+        s.expires_at = Some(9);
+        store.save(&s).unwrap();
+        let back = store.load().unwrap().unwrap();
+        assert_eq!((back.user_token.as_str(), back.expires_at), ("t", Some(9)));
+        store.clear().unwrap();
+        assert!(!store.path().exists());
+        store.clear().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_session_file_is_an_error() {
+        let dir = tmp("bad");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("session.json");
+        std::fs::write(&p, b"not json").unwrap();
+        assert!(FileSessionStore::new(p).load().is_err());
+        // A directory where the file should be is an I/O error, not "none".
+        assert!(FileSessionStore::new(dir.clone()).load().is_err());
+        assert!(FileSessionStore::new(dir.clone()).clear().is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn app_config_round_trip_and_defaults() {
+        let dir = tmp("cfg");
+        let p = dir.join("a").join("config.json");
+        assert!(AppConfig::load(&p).equipment_code.is_none());
+        AppConfig {
+            equipment_code: Some("AA:BB:CC:DD:EE:FF".into()),
+        }
+        .save(&p)
+        .unwrap();
+        assert_eq!(
+            AppConfig::load(&p).equipment_code.as_deref(),
+            Some("AA:BB:CC:DD:EE:FF")
+        );
+        std::fs::write(&p, b"{garbage").unwrap();
+        assert!(
+            AppConfig::load(&p).equipment_code.is_none(),
+            "corrupt config falls back to default"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detected_equipment_code_is_mac_shaped() {
+        if let Some(m) = detect_equipment_code() {
+            assert_eq!(m.len(), 17);
+            assert_eq!(m, m.to_uppercase());
+            assert_ne!(m, "00:00:00:00:00:00");
+        }
+    }
+}

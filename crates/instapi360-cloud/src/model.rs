@@ -120,3 +120,43 @@ pub struct Profile {
     #[serde(alias = "userName", alias = "username", alias = "nickname")]
     pub name: Option<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn envelope_accepts_both_field_spellings() {
+        let a: Envelope<u8> = serde_json::from_str(r#"{"code":0,"msg":"ok","data":1}"#).unwrap();
+        assert!(a.is_ok());
+        assert_eq!(a.message.as_deref(), Some("ok"));
+        let b: Envelope<u8> = serde_json::from_str(r#"{"errCode":5,"errInfo":"bad"}"#).unwrap();
+        assert!(!b.is_ok());
+        assert_eq!((b.code, b.message.as_deref()), (Some(5), Some("bad")));
+        let c: Envelope<u8> = serde_json::from_str(r#"{"data":2}"#).unwrap();
+        assert!(c.is_ok(), "a missing code reads as success for reads");
+    }
+
+    #[test]
+    fn cursor_pages_forward() {
+        let c = PageCursor::first(50);
+        assert_eq!((c.page, c.count), (1, 50));
+        let n = c.next().next();
+        assert_eq!((n.page, n.count), (3, 50));
+    }
+
+    #[test]
+    fn media_id_displays_raw() {
+        assert_eq!(MediaId("abc".into()).to_string(), "abc");
+    }
+
+    #[test]
+    fn profile_aliases() {
+        let p: Profile =
+            serde_json::from_str(r#"{"userId":"u","userEmail":"e","nickname":"n"}"#).unwrap();
+        assert_eq!(
+            (p.user_id.as_deref(), p.email.as_deref(), p.name.as_deref()),
+            (Some("u"), Some("e"), Some("n"))
+        );
+    }
+}
