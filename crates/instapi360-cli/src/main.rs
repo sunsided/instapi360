@@ -1,22 +1,21 @@
 //! `instapi360` — CLI over `instapi360-cloud`: import a session token, inspect the
 //! account, list cloud media, and download originals.
 //!
-//! Session model: import a token once (from the app you're signed into), then
-//! the session renews itself headlessly via `/account/v2/refreshToken` — no
-//! repeated login. Credential `login` is blocked by reCAPTCHA and is a stub.
+//! Session model: sign in once (`login` in a real browser, or `import-token`),
+//! then the session renews itself headlessly via `/account/v2/refreshToken`.
 
 #[cfg(feature = "login")]
 mod login;
 mod store;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
 use clap::{Parser, Subcommand};
 use directories::ProjectDirs;
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use instapi360_cloud::{
-    Client, ClientConfig, MediaId, PageCursor, Platform, Region, Session, SessionStore,
+    Client, ClientConfig, FilePart, MediaId, PageCursor, Region, Session, SessionStore,
 };
 use store::{AppConfig, FileSessionStore};
 use tokio::io::BufWriter;
@@ -61,14 +60,11 @@ impl From<RegionArg> for Region {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Store a session token (and optional refresh token) from the app, so the
-    /// CLI can act headlessly and renew the session without re-login.
+    /// Store a session token from the app, so the CLI can act headlessly and
+    /// renew the session without re-login.
     ImportToken {
         /// The session/access token value.
         token: String,
-        /// Optional refresh token, to renew the session via `refresh`.
-        #[arg(long)]
-        refresh_token: Option<String>,
     },
     /// Renew the stored session (mints a fresh token from the current one).
     Refresh,
@@ -124,13 +120,12 @@ fn config_dir() -> Result<PathBuf> {
 
 fn build_config(cli: &Cli, equipment_code: String) -> ClientConfig {
     let mut cfg = ClientConfig::windows(cli.region.into());
-    cfg.platform = Platform::Windows;
     cfg.equipment_code = equipment_code;
     cfg
 }
 
 /// Resolve the equipment code: explicit flag/env wins (and is persisted);
-/// otherwise a saved value; otherwise the auto-detected host MAC.
+/// otherwise a saved value; otherwise a newly generated random one.
 fn resolve_equipment_code(cli: &Cli, cfg_path: &std::path::Path) -> String {
     let mut app = AppConfig::load(cfg_path);
     if let Some(ec) = &cli.equipment_code {
@@ -143,12 +138,10 @@ fn resolve_equipment_code(cli: &Cli, cfg_path: &std::path::Path) -> String {
     if let Some(ec) = app.equipment_code.clone() {
         return ec;
     }
-    let detected = store::detect_equipment_code().unwrap_or_default();
-    if !detected.is_empty() {
-        app.equipment_code = Some(detected.clone());
-        let _ = app.save(cfg_path);
-    }
-    detected
+    let generated = store::generate_equipment_code();
+    app.equipment_code = Some(generated.clone());
+    let _ = app.save(cfg_path);
+    generated
 }
 
 fn load_session(store: &FileSessionStore) -> Result<Session> {
@@ -182,10 +175,7 @@ fn expiry_note(exp: i64) -> String {
 /// user ever manually refreshing.
 async fn ensure_fresh(client: &Client, store: &FileSessionStore) -> Result<Session> {
     let session = load_session(store)?;
-    let due = session
-        .expires_at
-        .map(|e| now_unix() >= e - REFRESH_MARGIN_SECS)
-        .unwrap_or(true);
+    let due = session.expires_at.is_none() || session.is_expired(now_unix() + REFRESH_MARGIN_SECS);
     if !due {
         return Ok(session);
     }
@@ -195,7 +185,7 @@ async fn ensure_fresh(client: &Client, store: &FileSessionStore) -> Result<Sessi
             Ok(renewed)
         }
         // If renewal fails but the token is still valid, proceed with it.
-        Err(e) if session.expires_at.map(|x| now_unix() < x).unwrap_or(true) => {
+        Err(e) if !session.is_expired(now_unix()) => {
             eprintln!("warning: token refresh failed ({e}); using existing token");
             Ok(session)
         }
@@ -220,12 +210,8 @@ async fn main() -> Result<()> {
     let client = Client::new(build_config(&cli, equipment_code)).context("building client")?;
 
     match &cli.cmd {
-        Command::ImportToken {
-            token,
-            refresh_token,
-        } => {
+        Command::ImportToken { token } => {
             let mut session = Session::from_token(token.trim());
-            session.refresh_token = refresh_token.as_ref().map(|s| s.trim().to_string());
             session.expires_at = instapi360_cloud::jwt_exp(&session.user_token);
             store.save(&session)?;
             println!(
@@ -323,14 +309,13 @@ async fn main() -> Result<()> {
         }
 
         Command::DownloadUrl { url, out, resume } => {
-            use instapi360_cloud::FilePart;
             tokio::fs::create_dir_all(out).await?;
             let file_name = url
-                .split('?')
+                .split(['?', '#'])
                 .next()
                 .and_then(|u| u.rsplit('/').next())
-                .unwrap_or("download.bin")
-                .to_string();
+                .filter(|n| !n.is_empty())
+                .unwrap_or("download.bin");
             // HEAD for size so the progress bar is accurate.
             let size = client
                 .http()
@@ -341,47 +326,13 @@ async fn main() -> Result<()> {
                 .and_then(|r| r.content_length())
                 .unwrap_or(0);
             let part = FilePart {
-                file_name: sanitize(&file_name),
+                file_name: sanitize(file_name),
                 size,
                 url: url.clone(),
                 md5: None,
             };
             let dest = out.join(&part.file_name);
-            let from = if *resume {
-                tokio::fs::metadata(&dest)
-                    .await
-                    .map(|m| m.len())
-                    .unwrap_or(0)
-            } else {
-                0
-            };
-            let pb = ProgressBar::new(part.size.max(1));
-            pb.set_style(
-                ProgressStyle::with_template(
-                    "{msg:<32} [{bar:32}] {bytes:>10}/{total_bytes:<10} {bytes_per_sec}",
-                )
-                .unwrap()
-                .progress_chars("=>-"),
-            );
-            pb.set_message(part.file_name.clone());
-            pb.set_position(from);
-            let file = tokio::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .append(from > 0)
-                .truncate(from == 0)
-                .open(&dest)
-                .await?;
-            let writer = BufWriter::new(file);
-            client
-                .download_part(&part, writer, from, |done, total| {
-                    if let Some(t) = total {
-                        pb.set_length(t);
-                    }
-                    pb.set_position(done);
-                })
-                .await?;
-            pb.finish();
+            fetch_to_file(&client, &part, &dest, *resume, &MultiProgress::new()).await?;
             println!("Saved {}", dest.display());
         }
 
@@ -410,10 +361,27 @@ async fn main() -> Result<()> {
 
             tokio::fs::create_dir_all(out).await?;
             let mp = MultiProgress::new();
+            // One failed item does not stop the rest; an auth failure does,
+            // since every later item would fail the same way.
+            let total = ids.len();
+            let mut failed = 0usize;
             for id in ids {
-                download_one(&client, &session, &id, out, *resume, &mp)
-                    .await
-                    .with_context(|| format!("downloading {id}"))?;
+                let Err(e) = download_one(&client, &session, &id, out, *resume, &mp).await else {
+                    continue;
+                };
+                let e = e.context(format!("downloading {id}"));
+                if e.downcast_ref::<instapi360_cloud::Error>()
+                    .is_some_and(instapi360_cloud::Error::is_auth)
+                {
+                    return Err(e);
+                }
+                eprintln!("error: {e:#}");
+                failed += 1;
+            }
+            if failed > 0 {
+                return Err(anyhow!(
+                    "{failed} of {total} item(s) failed — rerun with --resume to retry"
+                ));
             }
         }
     }
@@ -425,7 +393,7 @@ async fn download_one(
     client: &Client,
     session: &Session,
     id: &MediaId,
-    out: &std::path::Path,
+    out: &Path,
     resume: bool,
     mp: &MultiProgress,
 ) -> Result<()> {
@@ -436,49 +404,66 @@ async fn download_one(
 
     for part in &parts {
         let dest = asset_dir.join(sanitize(&part.file_name));
-        let from = if resume {
-            tokio::fs::metadata(&dest)
-                .await
-                .map(|m| m.len())
-                .unwrap_or(0)
-        } else {
-            0
-        };
-        if from > 0 && part.size > 0 && from >= part.size {
-            continue; // already complete
-        }
-
-        let pb = mp.add(ProgressBar::new(part.size.max(1)));
-        pb.set_style(
-            ProgressStyle::with_template(
-                "{msg:<32} [{bar:32}] {bytes:>10}/{total_bytes:<10} {bytes_per_sec}",
-            )
-            .unwrap()
-            .progress_chars("=>-"),
-        );
-        pb.set_message(part.file_name.clone());
-        pb.set_position(from);
-
-        let file = tokio::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .append(from > 0)
-            .truncate(from == 0)
-            .open(&dest)
-            .await?;
-        let writer = BufWriter::new(file);
-
-        client
-            .download_part(part, writer, from, |done, total| {
-                if let Some(t) = total {
-                    pb.set_length(t);
-                }
-                pb.set_position(done);
-            })
-            .await?;
-        pb.finish();
+        fetch_to_file(client, part, &dest, resume, mp).await?;
     }
     println!("Saved {} part(s) to {}", parts.len(), asset_dir.display());
+    Ok(())
+}
+
+/// Download `part` into `dest` with a progress bar. With `resume`, an existing
+/// file is continued from its current length (or skipped when complete).
+async fn fetch_to_file(
+    client: &Client,
+    part: &FilePart,
+    dest: &Path,
+    resume: bool,
+    mp: &MultiProgress,
+) -> Result<()> {
+    let from = if resume {
+        tokio::fs::metadata(dest)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    if from > 0 && from == part.size {
+        return Ok(()); // already complete
+    }
+
+    let pb = mp.add(ProgressBar::new(part.size.max(1)));
+    pb.set_style(
+        ProgressStyle::with_template(
+            "{msg:<32} [{bar:32}] {bytes:>10}/{total_bytes:<10} {bytes_per_sec}",
+        )
+        .expect("static progress template is valid")
+        .progress_chars("=>-"),
+    );
+    pb.set_message(part.file_name.clone());
+    pb.set_position(from);
+
+    let file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(from > 0)
+        .truncate(from == 0)
+        .open(dest)
+        .await?;
+    client
+        .download_part(part, BufWriter::new(file), from, |done, total| {
+            if let Some(t) = total {
+                pb.set_length(t);
+            }
+            pb.set_position(done);
+        })
+        .await
+        .with_context(|| {
+            format!(
+                "downloading {} (if resuming fails, delete the file or rerun without --resume)",
+                dest.display()
+            )
+        })?;
+    pb.finish();
     Ok(())
 }
 
@@ -497,8 +482,12 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
+/// A safe single path component: unusual characters become `_`, and a name
+/// that is empty or only dots (`.`, `..`) gets a `_` prefix so it never
+/// points at the folder itself or its parent.
 fn sanitize(name: &str) -> String {
-    name.chars()
+    let s: String = name
+        .chars()
         .map(|c| {
             if c.is_alphanumeric() || matches!(c, '.' | '_' | '-') {
                 c
@@ -506,5 +495,24 @@ fn sanitize(name: &str) -> String {
                 '_'
             }
         })
-        .collect()
+        .collect();
+    if s.chars().all(|c| c == '.') {
+        format!("_{s}")
+    } else {
+        s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize;
+
+    #[test]
+    fn sanitize_never_escapes_the_folder() {
+        assert_eq!(sanitize("VID_1.insv"), "VID_1.insv");
+        assert_eq!(sanitize("a/../b"), "a_.._b");
+        assert_eq!(sanitize(".."), "_..");
+        assert_eq!(sanitize("."), "_.");
+        assert_eq!(sanitize(""), "_");
+    }
 }

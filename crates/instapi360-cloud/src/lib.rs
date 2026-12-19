@@ -10,8 +10,7 @@
 //!   `AsyncWrite`; session persistence is a caller-provided [`SessionStore`].
 //!
 //! ## Status
-//! Authentication is the session token alone — no request signing for
-//! list/download. Import a token once and the session renews itself via
+//! Authentication is the session token alone — no request signing. Import a token once and the session renews itself via
 //! [`Client::refresh`] (the API mints a fresh token from the current one, so no
 //! separate refresh token is needed). Credential login is reCAPTCHA-gated and
 //! not implemented here.
@@ -35,7 +34,6 @@ mod download;
 mod error;
 mod model;
 mod session;
-mod signing;
 
 pub use client::{jwt_exp, session_token_exp, Client};
 pub use config::{ClientConfig, Platform, Region};
@@ -43,4 +41,3 @@ pub use download::ProgressSink;
 pub use error::{Error, Result};
 pub use model::{Envelope, FilePart, Media, MediaId, MediaKind, MediaPage, PageCursor, Profile};
 pub use session::{Session, SessionStore};
-pub use signing::{Signature, Signer};

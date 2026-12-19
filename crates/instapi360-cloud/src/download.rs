@@ -5,6 +5,7 @@
 //! and a future Android caller without the core crate touching the filesystem.
 
 use futures::StreamExt;
+use reqwest::StatusCode;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::client::Client;
@@ -19,7 +20,9 @@ impl Client {
     /// Stream one [`FilePart`] into `sink`, resuming from byte `from`.
     ///
     /// * `from` — resume offset; pass 0 for a fresh download. Sent as an HTTP
-    ///   `Range: bytes=from-` header.
+    ///   `Range: bytes=from-` header. `sink` must already hold those `from`
+    ///   bytes (e.g. a file opened for append). A server that ignores the range
+    ///   is handled; a part that is already complete returns `Ok` at once.
     /// * `progress` — invoked as bytes arrive with the running total.
     ///
     /// On a `403` (OSS URL expired) the caller should re-`resolve_download` and
@@ -41,19 +44,43 @@ impl Client {
         }
         let resp = req.send().await?;
         let status = resp.status();
-        if status == reqwest::StatusCode::FORBIDDEN {
+        if status == StatusCode::FORBIDDEN {
             return Err(Error::Auth(
                 "OSS url expired (403) — re-resolve download".into(),
             ));
         }
+        if from > 0 && status == StatusCode::RANGE_NOT_SATISFIABLE {
+            // Nothing exists past `from`: complete, unless the remote is shorter.
+            let remote = content_range_total(&resp).or((part.size > 0).then_some(part.size));
+            return match remote {
+                Some(remote) if remote != from => Err(Error::ResumeMismatch {
+                    local: from,
+                    remote,
+                }),
+                _ => {
+                    progress(from, Some(from));
+                    Ok(())
+                }
+            };
+        }
         let resp = resp.error_for_status()?;
 
-        // Total = declared part size when known, else content-length + offset.
+        // A server that ignores `Range` answers 200 with the whole file; drop
+        // the first `from` bytes, which the sink already holds.
+        let mut skip = if status == StatusCode::PARTIAL_CONTENT {
+            0
+        } else {
+            from
+        };
+
+        // Total = declared part size when known, else from the content length.
         let content_len = resp.content_length();
         let total = if part.size > 0 {
             Some(part.size)
-        } else {
+        } else if skip == 0 {
             content_len.map(|c| c + from)
+        } else {
+            content_len
         };
 
         let mut done = from;
@@ -62,11 +89,20 @@ impl Client {
         let mut stream = resp.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
-            sink.write_all(&chunk).await?;
-            done += chunk.len() as u64;
+            let cut = usize::try_from(skip).map_or(chunk.len(), |s| s.min(chunk.len()));
+            skip -= cut as u64;
+            sink.write_all(&chunk[cut..]).await?;
+            done += (chunk.len() - cut) as u64;
             progress(done, total);
         }
         sink.flush().await?;
+
+        if skip > 0 {
+            return Err(Error::ResumeMismatch {
+                local: from,
+                remote: from - skip,
+            });
+        }
 
         if let Some(t) = total {
             if done < t {
@@ -77,5 +113,117 @@ impl Client {
             }
         }
         Ok(())
+    }
+}
+
+/// The complete length from a `Content-Range: bytes */N` (or `a-b/N`) header.
+fn content_range_total(resp: &reqwest::Response) -> Option<u64> {
+    resp.headers()
+        .get(reqwest::header::CONTENT_RANGE)?
+        .to_str()
+        .ok()?
+        .rsplit('/')
+        .next()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ClientConfig, Region};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// Serve one canned HTTP response on a local port; returns its URL.
+    async fn serve_once(response: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            sock.write_all(response.as_bytes()).await.unwrap();
+            sock.shutdown().await.unwrap();
+        });
+        format!("http://{addr}/VID.insv")
+    }
+
+    fn part(url: String, size: u64) -> FilePart {
+        FilePart {
+            file_name: "VID.insv".into(),
+            size,
+            url,
+            md5: None,
+        }
+    }
+
+    async fn fetch(url: String, size: u64, from: u64) -> (Result<()>, Vec<u8>) {
+        let client = Client::new(ClientConfig::windows(Region::Global)).unwrap();
+        let mut sink = Vec::new();
+        let r = client
+            .download_part(&part(url, size), &mut sink, from, |_, _| {})
+            .await;
+        (r, sink)
+    }
+
+    #[tokio::test]
+    async fn range_ignored_by_server_does_not_duplicate_bytes() {
+        let url = serve_once("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789").await;
+        let (r, sink) = fetch(url, 10, 4).await;
+        r.unwrap();
+        assert_eq!(sink, b"456789");
+    }
+
+    #[tokio::test]
+    async fn partial_content_is_appended_as_is() {
+        let url = serve_once(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-9/10\r\nContent-Length: 6\r\n\r\n456789",
+        )
+        .await;
+        let (r, sink) = fetch(url, 0, 4).await;
+        r.unwrap();
+        assert_eq!(sink, b"456789");
+    }
+
+    #[tokio::test]
+    async fn range_not_satisfiable_at_end_is_complete() {
+        let url = serve_once(
+            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */10\r\nContent-Length: 0\r\n\r\n",
+        )
+        .await;
+        let (r, sink) = fetch(url, 0, 10).await;
+        r.unwrap();
+        assert!(sink.is_empty());
+    }
+
+    #[tokio::test]
+    async fn local_file_longer_than_remote_is_an_error() {
+        let url = serve_once(
+            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */8\r\nContent-Length: 0\r\n\r\n",
+        )
+        .await;
+        let (r, _) = fetch(url, 0, 10).await;
+        assert!(matches!(
+            r,
+            Err(Error::ResumeMismatch {
+                local: 10,
+                remote: 8
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn short_body_is_partial() {
+        let url = serve_once("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n012").await;
+        let (r, _) = fetch(url, 10, 0).await;
+        assert!(matches!(
+            r,
+            Err(Error::Partial {
+                got: 3,
+                expected: 10
+            })
+        ));
     }
 }

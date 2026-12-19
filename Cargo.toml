@@ -6,12 +6,11 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 authors = ["Markus Mayer <widemeadows@gmail.com>"]
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/sunsided/instapi360"
-homepage = "https://github.com/sunsided/instapi360"
 readme = "README.md"
 keywords = ["insta360", "cloud", "camera", "video", "download"]
 rust-version = "1.82"
@@ -21,19 +20,13 @@ rust-version = "1.82"
 tokio = { version = "1", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 futures = "0.3"
-bytes = "1"
 # Serde
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Signing / crypto
-hmac = "0.12"
-sha2 = "0.10"
-hex = "0.4"
+# JWT payload decoding
 base64 = "0.22"
-# Errors, time, util
+# Errors
 thiserror = "2"
-time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
-url = "2"
 # CLI
 clap = { version = "4", features = ["derive", "env"] }
 anyhow = "1"

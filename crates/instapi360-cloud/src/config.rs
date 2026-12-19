@@ -1,6 +1,5 @@
 //! Client configuration: which cloud environment and how the client identifies
-//! itself. Values that are still being reverse-engineered are marked below and
-//! centralized here so a single edit wires them in once capture confirms them.
+//! itself.
 
 use std::fmt;
 
@@ -80,60 +79,36 @@ impl fmt::Display for Platform {
     }
 }
 
-/// Static client identity + request-signing material.
-///
-/// NOTE (reverse-engineering pending): `app_key`, `client_id` and `sign_key`
-/// are not hardcoded literals in the desktop binary — they are recovered from
-/// mitmproxy capture / APK analysis (see the project plan, Steps 2–3). Until
-/// then they default to empty and signing will return [`crate::Error::Signing`].
+/// Static client identity sent with every API request.
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
     pub region: Region,
     pub platform: Platform,
-    /// `X-APP-VERSION` — e.g. the Studio build `6.0.2` or the app version.
+    /// `app_version` header — e.g. the Studio build `6.0.2`.
     pub app_version: String,
-    /// `X-APP` — short app identifier.
-    pub app_id: String,
     /// `app_traffic` header — release channel (e.g. `release`).
     pub app_traffic: String,
-    /// `X-Client-Id`.
-    pub client_id: String,
-    /// `X-MCS-AppKey` — the app key sent with signed requests.
-    pub app_key: String,
     /// Per-install `X-Equipment-Code`. Persisted by the caller across runs.
     pub equipment_code: String,
     /// UI language sent as `X-Language` (e.g. `en`).
     pub language: String,
-    /// HMAC key for request signing (`client_key`/secret). Pending capture.
-    pub sign_key: String,
     /// `User-Agent` header.
     pub user_agent: String,
 }
 
 impl ClientConfig {
-    /// A skeleton config for the desktop (`windows`) client. Identity/signing
-    /// fields are left blank and must be filled from capture before signed
-    /// endpoints will work; token-import + download of already-signed OSS URLs
-    /// works without them.
+    /// Config for the desktop (`windows`) client. The caller fills in
+    /// `equipment_code`.
     pub fn windows(region: Region) -> Self {
         ClientConfig {
             region,
             platform: Platform::Windows,
             app_version: "6.0.2".to_string(),
-            app_id: "studio_win".to_string(),
             app_traffic: "release".to_string(),
-            client_id: String::new(),
-            app_key: String::new(),
             equipment_code: String::new(),
             language: "en".to_string(),
-            sign_key: String::new(),
             user_agent: "insta360/studio".to_string(),
         }
-    }
-
-    /// True once the fields required to sign an API request are populated.
-    pub fn can_sign(&self) -> bool {
-        !self.app_key.is_empty() && !self.sign_key.is_empty()
     }
 }
 
@@ -164,13 +139,8 @@ mod tests {
     fn platform_and_config() {
         assert_eq!(Platform::Windows.to_string(), "pc/windows");
         assert_eq!(Platform::Android.header_value(), "android");
-        let mut c = ClientConfig::windows(Region::Us);
-        assert_eq!(c.region, Region::Us);
-        assert!(!c.can_sign());
-        c.app_key = "k".into();
-        assert!(!c.can_sign());
-        c.sign_key = "s".into();
-        assert!(c.can_sign());
+        let c = ClientConfig::windows(Region::Us);
+        assert_eq!((c.region, c.platform), (Region::Us, Platform::Windows));
     }
 
     #[test]
