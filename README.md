@@ -25,6 +25,7 @@
 - [Design](#design)
 - [Roadmap](#roadmap)
 - [License](#license)
+- [Contributing](#contributing)
 - [Naming](#naming)
 
 <!-- END doctoc generated TOC please keep comment here to allow auto update -->
@@ -169,6 +170,9 @@ can be embedded in other apps — desktop or mobile — not just this CLI.
 Licensed under either of [MIT](https://github.com/sunsided/instapi360/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/sunsided/instapi360/blob/main/LICENSE-APACHE) at your option (`MIT OR Apache-2.0`).
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+
+## Contributing
+See [CONTRIBUTING.md](https://github.com/sunsided/instapi360/blob/main/CONTRIBUTING.md) for the setup, the checks and the commit style.
 
 ## Naming
 `instapi360` is a working name and may change; it is not an official product name.
