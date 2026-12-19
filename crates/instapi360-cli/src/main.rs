@@ -4,13 +4,15 @@
 //! Session model: sign in once (`login` in a real browser, or `import-token`),
 //! then the session renews itself headlessly via `/account/v2/refreshToken`.
 
+#![forbid(unsafe_code)]
+
 #[cfg(feature = "login")]
 mod login;
 mod store;
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand};
 use directories::ProjectDirs;
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};

@@ -28,6 +28,8 @@
 //! # Ok(()) }
 //! ```
 
+#![forbid(unsafe_code)]
+
 mod client;
 mod config;
 mod download;
@@ -38,7 +40,7 @@ pub mod fuzzing;
 mod model;
 mod session;
 
-pub use client::{jwt_exp, session_token_exp, Client};
+pub use client::{Client, jwt_exp, session_token_exp};
 pub use config::{ClientConfig, Platform, Region};
 pub use download::ProgressSink;
 pub use error::{Error, Result};

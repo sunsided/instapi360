@@ -1,5 +1,6 @@
 //! Fuzzes URL redaction: no input may panic, and no http(s) URL may survive.
 #![no_main]
+#![forbid(unsafe_code)]
 
 use libfuzzer_sys::fuzz_target;
 

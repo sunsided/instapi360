@@ -9,11 +9,11 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{anyhow, bail, Context, Result};
-use chromiumoxide::browser::{Browser, BrowserConfig};
+use anyhow::{Context, Result, anyhow, bail};
 use chromiumoxide::Page;
+use chromiumoxide::browser::{Browser, BrowserConfig};
 use futures::StreamExt;
-use instapi360_cloud::{session_token_exp, Session, SessionStore};
+use instapi360_cloud::{Session, SessionStore, session_token_exp};
 
 use crate::store::FileSessionStore;
 

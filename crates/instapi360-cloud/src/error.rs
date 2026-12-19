@@ -64,11 +64,13 @@ mod tests {
     #[test]
     fn only_auth_errors_are_auth() {
         assert!(Error::Auth("x".into()).is_auth());
-        assert!(!Error::Api {
-            code: 1,
-            message: "m".into()
-        }
-        .is_auth());
+        assert!(
+            !Error::Api {
+                code: 1,
+                message: "m".into()
+            }
+            .is_auth()
+        );
         assert!(!Error::Header("s".into()).is_auth());
     }
 

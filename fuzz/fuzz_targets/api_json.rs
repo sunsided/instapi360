@@ -1,5 +1,6 @@
 //! Fuzzes the parsers for list, detail and download responses of the cloud API.
 #![no_main]
+#![forbid(unsafe_code)]
 
 use libfuzzer_sys::fuzz_target;
 
