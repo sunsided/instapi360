@@ -143,14 +143,14 @@ impl Client {
             code: status.as_u16() as i64,
             message: format!(
                 "bad response from {url} (http {status}): {e}; body: {}",
-                text.chars().take(200).collect::<String>()
+                redact_urls(&text.chars().take(200).collect::<String>())
             ),
         })?;
 
         if !env.is_ok() {
             let code = env.code.unwrap_or(-1);
             // The API uses a dedicated code for token expiry; treat as auth.
-            let msg = env.message.unwrap_or_default();
+            let msg = redact_urls(&env.message.unwrap_or_default());
             if code == 401 || msg.to_lowercase().contains("token") {
                 return Err(Error::Auth(format!("api code {code}: {msg}")));
             }
@@ -359,17 +359,11 @@ fn parse_file_parts(v: &Value) -> Vec<FilePart> {
             .iter()
             .filter_map(|it| {
                 let url = as_str(it, &["download_url", "downloadUrl", "url", "downloadPath"])?;
-                let name = as_str(it, &["fileName", "file_name", "name"]).unwrap_or_else(|| {
-                    // Never derive a name from the query string: it carries the signature.
-                    let path = url.split(['?', '#']).next().unwrap_or("");
-                    path.rsplit('/')
-                        .next()
-                        .filter(|n| !n.is_empty())
-                        .unwrap_or("part")
-                        .to_string()
-                });
+                let name = as_str(it, &["fileName", "file_name", "name"])
+                    .unwrap_or_else(|| fallback_name(&url, "part"));
                 let size = as_u64(it, &["fileSize", "size", "mediaSize"]).unwrap_or(0);
-                let md5 = as_str(it, &["md5", "fileMd5", "coverMd5"]);
+                // File hashes only: `coverMd5` is the thumbnail's hash.
+                let md5 = as_str(it, &["md5", "fileMd5"]);
                 Some(FilePart {
                     file_name: name,
                     size,
@@ -383,9 +377,9 @@ fn parse_file_parts(v: &Value) -> Vec<FilePart> {
     // Single-file shape: a bare download_url on the object itself.
     if let Some(url) = as_str(v, &["download_url", "downloadUrl", "url", "downloadPath"]) {
         let name = as_str(v, &["mediaName", "fileName", "name"])
-            .unwrap_or_else(|| url.rsplit('/').next().unwrap_or("media").to_string());
+            .unwrap_or_else(|| fallback_name(&url, "media"));
         let size = as_u64(v, &["downOriginalSize", "fileSize", "mediaSize"]).unwrap_or(0);
-        let md5 = as_str(v, &["md5", "coverMd5"]);
+        let md5 = as_str(v, &["md5", "fileMd5"]);
         return vec![FilePart {
             file_name: name,
             size,
@@ -471,6 +465,43 @@ fn parse_media_page(v: &Value, cursor: &PageCursor) -> Result<MediaPage> {
     Ok(MediaPage { items, total, next })
 }
 
+/// The last path segment of `url`, or `default` when it has none. Never taken
+/// from the query string or fragment: a signed URL carries its signature there.
+fn fallback_name(url: &str, default: &str) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or("");
+    path.rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty())
+        .unwrap_or(default)
+        .to_string()
+}
+
+/// Replace every `http://` or `https://` URL in `s` with `<url>`, so signed
+/// query strings never reach logs or terminals.
+fn redact_urls(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    loop {
+        let at = [rest.find("https://"), rest.find("http://")]
+            .into_iter()
+            .flatten()
+            .min();
+        let Some(i) = at else {
+            out.push_str(rest);
+            return out;
+        };
+        out.push_str(&rest[..i]);
+        out.push_str("<url>");
+        let tail = &rest[i..];
+        let end = tail
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ',' | ')' | ']' | '}')
+            })
+            .unwrap_or(tail.len());
+        rest = &tail[end..];
+    }
+}
+
 #[cfg(test)]
 mod part_tests {
     use super::*;
@@ -481,5 +512,32 @@ mod part_tests {
         let parts = parse_file_parts(&v);
         assert_eq!(parts[0].file_name, "VID_1.insv");
         assert!(!parts[0].file_name.contains("SECRET"));
+    }
+
+    #[test]
+    fn single_file_fallback_name_excludes_signed_query() {
+        let v = serde_json::json!({"downloadUrl":"https://x.example/a/VID_2.insv?Expires=1&Signature=SECRET","fileSize":5});
+        let parts = parse_file_parts(&v);
+        assert_eq!(parts[0].file_name, "VID_2.insv");
+        let v = serde_json::json!({"downloadUrl":"https://x.example/?Signature=SECRET"});
+        assert_eq!(parse_file_parts(&v)[0].file_name, "media");
+    }
+
+    #[test]
+    fn cover_md5_is_not_a_file_md5() {
+        let v = serde_json::json!({"paths":[{"url":"https://x/a/VID_1.insv","name":"VID_1.insv","size":5,"coverMd5":"0123456789abcdef0123456789abcdef"}]});
+        assert_eq!(parse_file_parts(&v)[0].md5, None);
+        let v = serde_json::json!({"downloadUrl":"https://x/a/VID_1.insv","fileSize":5,"coverMd5":"0123456789abcdef0123456789abcdef"});
+        assert_eq!(parse_file_parts(&v)[0].md5, None);
+        let v = serde_json::json!({"paths":[{"url":"https://x/a/VID_1.insv","size":5,"fileMd5":"0123456789abcdef0123456789abcdef"}]});
+        assert!(parse_file_parts(&v)[0].md5.is_some());
+    }
+
+    #[test]
+    fn redact_urls_removes_every_url() {
+        let s = redact_urls("a https://x/y?Signature=S b \"http://z?k=v\" c");
+        assert_eq!(s, "a <url> b \"<url>\" c");
+        assert!(!s.contains("Signature"));
+        assert_eq!(redact_urls("no urls"), "no urls");
     }
 }
