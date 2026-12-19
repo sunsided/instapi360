@@ -13,7 +13,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/sunsided/instapi360"
 readme = "README.md"
 keywords = ["insta360", "cloud", "camera", "video", "download"]
-rust-version = "1.82"
+rust-version = "1.83"
 
 [workspace.dependencies]
 # Async + HTTP (rustls only — never native-tls, keeps Android cross-compile clean)

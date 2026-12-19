@@ -66,7 +66,7 @@ gh attestation verify <archive> --repo sunsided/instapi360
 ```
 
 ## Minimum supported Rust version
-Rust 1.82. The MSRV may rise in a minor release when a dependency or a language feature needs it; the changelog says so.
+`instapi360-cloud`: Rust 1.83. `instapi360-cli`: Rust 1.85, because the browser login (`chromiumoxide`) needs it. The MSRV may rise in a minor release when a dependency or a language feature needs it; the changelog says so.
 
 ## Build & test
 ```sh

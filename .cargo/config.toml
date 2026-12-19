@@ -1,0 +1,4 @@
+# Prefer dependency versions that support each crate's rust-version, so
+# `cargo update` does not break the MSRV check (cargo 1.84 and later).
+[resolver]
+incompatible-rust-versions = "fallback"
