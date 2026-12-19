@@ -4,6 +4,8 @@ use reqwest::Method;
 use serde_json::Value;
 
 use super::Client;
+#[cfg(doc)]
+use crate::error::Error;
 use crate::error::Result;
 use crate::jwt::jwt_exp;
 use crate::model::Profile;
@@ -11,9 +13,17 @@ use crate::parse::as_str;
 use crate::session::Session;
 
 impl Client {
-    /// Fetch the authenticated profile
-    /// (`GET openapi-*/account/v2/getProfile`). The account API lives on the
-    /// openapi host; `data` nests the profile under `account`.
+    /// Fetches the profile of the signed-in account
+    /// (`GET openapi-*/account/v2/getProfile`).
+    ///
+    /// The account API lives on the openapi host. `data` holds the profile
+    /// under `account`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Http`] on a transport failure, [`Error::Auth`] when the
+    /// API rejects the session, and [`Error::Api`] for any other API error or
+    /// a body that is not a JSON envelope.
     pub async fn profile(&self, session: &Session) -> Result<Profile> {
         let url = format!("{}/account/v2/getProfile", self.base);
         let raw: Value = self
@@ -37,9 +47,17 @@ impl Client {
     /// The current token authenticates the call and the API mints a fresh one
     /// in `data.token` — no separate refresh token is required, so a session can
     /// be rolled forward indefinitely as long as it is renewed before it lapses.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Http`] on a transport failure, [`Error::Auth`] when the
+    /// API rejects the session, and [`Error::Api`] for any other API error or
+    /// a body that is not a JSON envelope.
     pub async fn refresh(&self, session: &Session) -> Result<Session> {
+        /// The `data` payload of the refresh response.
         #[derive(serde::Deserialize)]
         struct RefreshData {
+            /// The new session JWT.
             token: String,
         }
         let url = format!("{}/account/v2/refreshToken", self.base);

@@ -6,6 +6,8 @@ use serde_json::Value;
 use crate::error::Result;
 use crate::model::{FilePart, Media, MediaId, MediaKind, MediaPage, PageCursor};
 
+/// The first of `keys` in `v` that holds an unsigned integer, as a JSON number
+/// or as a decimal string.
 pub(crate) fn as_u64(v: &Value, keys: &[&str]) -> Option<u64> {
     for k in keys {
         if let Some(n) = v.get(k) {
@@ -22,6 +24,7 @@ pub(crate) fn as_u64(v: &Value, keys: &[&str]) -> Option<u64> {
     None
 }
 
+/// The first of `keys` in `v` that holds a JSON string.
 pub(crate) fn as_str(v: &Value, keys: &[&str]) -> Option<String> {
     for k in keys {
         if let Some(s) = v.get(k).and_then(|x| x.as_str()) {
@@ -31,6 +34,8 @@ pub(crate) fn as_str(v: &Value, keys: &[&str]) -> Option<String> {
     None
 }
 
+/// The media kind of `name`. The file extension decides first; the API's
+/// `mediaType` decides when the extension is unknown.
 fn classify(media_type: Option<&str>, name: &str) -> MediaKind {
     let lower = name.to_lowercase();
     if lower.ends_with(".insv") {

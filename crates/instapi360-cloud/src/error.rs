@@ -15,7 +15,12 @@ pub enum Error {
 
     /// The API returned a non-zero `code`/`errCode` in its JSON envelope.
     #[error("api error {code}: {message}")]
-    Api { code: i64, message: String },
+    Api {
+        /// The envelope `code`, or the HTTP status when the body is not an envelope.
+        code: i64,
+        /// The API message. URLs in it are replaced with `<url>`.
+        message: String,
+    },
 
     /// Authentication / session problem (missing, expired, or rejected token).
     #[error("auth error: {0}")]
@@ -36,12 +41,22 @@ pub enum Error {
 
     /// A download ended early: fewer bytes than the server declared.
     #[error("partial download: got {got} of {expected} bytes")]
-    Partial { got: u64, expected: u64 },
+    Partial {
+        /// The bytes that the file holds, resume offset included.
+        got: u64,
+        /// The full size of the file, from the API or the response headers.
+        expected: u64,
+    },
 
     /// A resume started from a local file that does not match the remote one
     /// (the local file is longer than the remote file).
     #[error("cannot resume: local file has {local} bytes, remote has {remote}")]
-    ResumeMismatch { local: u64, remote: u64 },
+    ResumeMismatch {
+        /// The size of the local partial file in bytes.
+        local: u64,
+        /// The size of the remote file in bytes.
+        remote: u64,
+    },
 }
 
 impl From<reqwest::Error> for Error {

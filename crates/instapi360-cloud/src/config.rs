@@ -8,7 +8,7 @@ use std::fmt;
 /// `HOST_OPENAPI_INSTA360=openapi-g.insta360.com`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Region {
-    /// Global / OverSea: `openapi-g.insta360.com`.
+    /// Global (`OverSea` in the desktop app): `openapi-g.insta360.com`.
     #[default]
     Global,
     /// Mainland China: `openapi.insta360.com`.
@@ -58,7 +58,9 @@ impl Region {
 /// build sends `android`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
+    /// The Insta360 Studio desktop app on Windows. All captured requests use this value.
     Windows,
+    /// The Android app. The API values for this platform are not confirmed.
     Android,
 }
 
@@ -82,7 +84,9 @@ impl fmt::Display for Platform {
 /// Static client identity sent with every API request.
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
+    /// The cloud environment. It selects the API hosts and the `X-MainLand` flag.
     pub region: Region,
+    /// The client platform. It sets the `x-insta360-platform` header.
     pub platform: Platform,
     /// `app_version` header — e.g. the Studio build `6.0.2`.
     pub app_version: String,

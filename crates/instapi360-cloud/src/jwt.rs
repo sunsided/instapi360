@@ -2,6 +2,10 @@
 
 use serde_json::Value;
 
+/// Decodes the payload (the second dot-separated part) of `token` as JSON.
+///
+/// The signature is not verified. Returns `None` when `token` is not a JWT
+/// with a base64url JSON payload.
 fn jwt_payload(token: &str) -> Option<Value> {
     use base64::Engine;
     let payload = token.split('.').nth(1)?;

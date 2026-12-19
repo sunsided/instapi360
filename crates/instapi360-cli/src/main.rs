@@ -22,12 +22,9 @@ use instapi360_cloud::{
 use store::{AppConfig, FileSessionStore};
 use tokio::io::BufWriter;
 
+/// List and download original media from the Insta360 cloud
 #[derive(Parser)]
-#[command(
-    name = "instapi360",
-    version,
-    about = "List and download original media from the Insta360 cloud"
-)]
+#[command(name = "instapi360", version)]
 struct Cli {
     /// Cloud region.
     #[arg(long, value_enum, default_value = "global", global = true)]
@@ -37,15 +34,21 @@ struct Cli {
     #[arg(long, env = "INSTA360_EQUIPMENT_CODE", global = true)]
     equipment_code: Option<String>,
 
+    /// The command to run.
     #[command(subcommand)]
     cmd: Command,
 }
 
+/// The `--region` values. Each one maps to a [`Region`].
 #[derive(Copy, Clone, clap::ValueEnum)]
 enum RegionArg {
+    /// Global cloud (EU media host). The default.
     Global,
+    /// Mainland China cloud.
     Cn,
+    /// Insta360 test environment.
     Test,
+    /// US cloud (Virginia media host).
     Us,
 }
 
@@ -60,6 +63,7 @@ impl From<RegionArg> for Region {
     }
 }
 
+/// The CLI subcommands.
 #[derive(Subcommand)]
 enum Command {
     /// Store a session token from the app, so the CLI can act headlessly and
@@ -90,7 +94,7 @@ enum Command {
         media_id: String,
     },
     /// Download directly from a resolved CDN resourceKey URL (bypasses the API).
-    /// Useful today: paste a SOURCE_URL from the app's download.db.
+    /// Useful today: paste a `SOURCE_URL` from the app's `download.db`.
     DownloadUrl {
         /// The full https URL including `?resourceKey=...`.
         url: String,
@@ -114,12 +118,14 @@ enum Command {
     },
 }
 
+/// The per-user config directory, for example `~/.config/instapi360` on Linux.
 fn config_dir() -> Result<PathBuf> {
     let pd = ProjectDirs::from("com", "instapi360", "instapi360")
         .ok_or_else(|| anyhow!("cannot determine config directory"))?;
     Ok(pd.config_dir().to_path_buf())
 }
 
+/// The client config for the region from `cli` and the resolved equipment code.
 fn build_config(cli: &Cli, equipment_code: String) -> ClientConfig {
     let mut cfg = ClientConfig::windows(cli.region.into());
     cfg.equipment_code = equipment_code;
@@ -146,6 +152,7 @@ fn resolve_equipment_code(cli: &Cli, cfg_path: &std::path::Path) -> String {
     generated
 }
 
+/// Loads the stored session, or fails with a hint to sign in first.
 fn load_session(store: &FileSessionStore) -> Result<Session> {
     store
         .load()?
@@ -155,6 +162,7 @@ fn load_session(store: &FileSessionStore) -> Result<Session> {
 /// Seconds before expiry at which we proactively renew (3 days).
 const REFRESH_MARGIN_SECS: i64 = 3 * 24 * 3600;
 
+/// The current time in unix seconds. A clock before 1970 reads as `0`.
 fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -391,6 +399,7 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+/// Downloads every part of media item `id` into its own folder under `out`.
 async fn download_one(
     client: &Client,
     session: &Session,
@@ -469,6 +478,7 @@ async fn fetch_to_file(
     Ok(())
 }
 
+/// `bytes` as a short human size with binary units, for example `1.5 GB`.
 fn human_size(bytes: u64) -> String {
     const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut b = bytes as f64;

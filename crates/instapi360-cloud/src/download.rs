@@ -1,6 +1,6 @@
 //! Streaming, resumable downloads of file parts from OSS signed URLs.
 //!
-//! The core [`download_part`] takes any `AsyncWrite` sink and an optional
+//! The core [`Client::download_part`] takes any `AsyncWrite` sink and an optional
 //! starting offset (HTTP `Range`) so it serves both the CLI (writing to a file)
 //! and a future Android caller without the core crate touching the filesystem.
 
@@ -27,6 +27,14 @@ impl Client {
     ///
     /// On a `403` (OSS URL expired) the caller should re-`resolve_download` and
     /// retry with the new URL and the same `from`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::Auth`] when the CDN answers `403`: the signed URL has expired.
+    /// - [`Error::Http`] on a transport failure or another HTTP error status.
+    /// - [`Error::Io`] when `sink` fails to write.
+    /// - [`Error::Partial`] when the body ends before the expected size.
+    /// - [`Error::ResumeMismatch`] when the local data is longer than the remote file.
     pub async fn download_part<W, P>(
         &self,
         part: &FilePart,

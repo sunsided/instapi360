@@ -37,20 +37,25 @@ pub struct Client {
     http: reqwest::Client,
     /// Client for API calls, which carry the session token.
     api: reqwest::Client,
+    /// The identity values sent as headers with each API call.
     cfg: ClientConfig,
     /// Account/app API host (`/account/*`, `/app/*`).
     base: String,
     /// Cloud media API host (`/cloud/service/*`) — a different host.
     cloud_base: String,
+    /// The next trace id seed. It starts at a random value, and clones share it.
     nonce_seed: std::sync::Arc<AtomicU64>,
 }
 
 impl Client {
-    /// Construct a client from config. Fails only if the TLS/HTTP stack can't
-    /// be built.
+    /// Constructs a client from config.
     ///
     /// A stalled connection fails after the read timeout instead of hanging;
     /// the timeout is per read, so long downloads are not cut off.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Http`] when the TLS or HTTP stack cannot be built.
     pub fn new(cfg: ClientConfig) -> Result<Self> {
         let builder = || {
             reqwest::Client::builder()

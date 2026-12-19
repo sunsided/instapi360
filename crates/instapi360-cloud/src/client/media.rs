@@ -11,8 +11,17 @@ use crate::parse::{parse_file_parts, parse_media, parse_media_page};
 use crate::session::Session;
 
 impl Client {
-    /// List cloud media, one page
+    /// Lists one page of cloud media
     /// (`GET service-*/cloud/service/media/view/list?pageNumber&pageSize`).
+    ///
+    /// `next` in the result is the cursor for the following page, or `None`
+    /// after the last page.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Http`] on a transport failure, [`Error::Auth`] when the
+    /// API rejects the session, and [`Error::Api`] for any other API error or
+    /// a body that is not a JSON envelope.
     pub async fn list_media(&self, session: &Session, cursor: PageCursor) -> Result<MediaPage> {
         let url = format!("{}/cloud/service/media/view/list", self.cloud_base);
         let q = [
@@ -25,8 +34,15 @@ impl Client {
         parse_media_page(&raw, &cursor)
     }
 
-    /// Fetch full detail for one media item
+    /// Fetches the full detail of one media item
     /// (`GET service-*/cloud/service/media/view/detail?mediaId`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Http`] on a transport failure, [`Error::Auth`] when the
+    /// API rejects the session, and [`Error::Api`] for any other API error or
+    /// a body that is not a JSON envelope.
+    /// [`Error::Api`] also means that the response holds no media item.
     pub async fn media_detail(&self, session: &Session, id: &MediaId) -> Result<Media> {
         let url = format!("{}/cloud/service/media/view/detail", self.cloud_base);
         let q = [("mediaId", id.0.clone())];
@@ -44,6 +60,13 @@ impl Client {
     /// [`FilePart`] per file (the response's `data.paths[]`).
     ///
     /// The `resourceKey` URLs are short-lived (~24h) — download promptly.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Http`] on a transport failure, [`Error::Auth`] when the
+    /// API rejects the session, and [`Error::Api`] for any other API error or
+    /// a body that is not a JSON envelope.
+    /// [`Error::Api`] also means that the response holds no file part.
     pub async fn resolve_download(&self, session: &Session, id: &MediaId) -> Result<Vec<FilePart>> {
         let url = format!("{}/cloud/service/media/download", self.cloud_base);
         let q = [("mediaId", id.0.clone())];

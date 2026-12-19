@@ -2,7 +2,7 @@
 //!
 //! The Insta360 sign-in page is a reCAPTCHA-gated SPA, so credential login can't
 //! be replayed headlessly. Instead we drive a *real* browser via the Chrome
-//! DevTools Protocol: the user signs in (and solves any captcha) in the window,
+//! `DevTools` Protocol: the user signs in (and solves any captcha) in the window,
 //! and we read the resulting session token from the page's storage/cookies, then
 //! persist it. From there the session renews itself (see `refresh`).
 
@@ -17,6 +17,7 @@ use instapi360_cloud::{Session, SessionStore, session_token_exp};
 
 use crate::store::FileSessionStore;
 
+/// The Insta360 Studio sign-in page that the browser opens.
 const LOGIN_URL: &str =
     "https://cloud.insta360.com/account/studio_login/?v=2&studio_language=English";
 

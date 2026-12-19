@@ -3,7 +3,7 @@
 //! A [`Session`] holds the tokens returned by login. Persistence is delegated
 //! to a [`SessionStore`] the caller provides — the CLI uses a JSON file (and
 //! optionally the OS keyring); a future Android build uses
-//! EncryptedSharedPreferences. Keeping this behind a trait keeps the core crate
+//! `EncryptedSharedPreferences`. Keeping this behind a trait keeps the core crate
 //! free of any filesystem assumption.
 
 use serde::{Deserialize, Serialize};
@@ -38,8 +38,25 @@ impl Session {
 /// Persistence for a [`Session`]. Implementations decide *where* (file, keyring,
 /// Android secure storage). All methods are synchronous and cheap.
 pub trait SessionStore: Send + Sync {
+    /// Reads the stored session. Returns `Ok(None)` when no session is stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store exists but cannot be read or decoded.
     fn load(&self) -> crate::Result<Option<Session>>;
+
+    /// Stores `session` and replaces any session stored before.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the session cannot be encoded or written.
     fn save(&self, session: &Session) -> crate::Result<()>;
+
+    /// Removes the stored session. Removing a session that does not exist is not an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store exists but cannot be removed.
     fn clear(&self) -> crate::Result<()>;
 }
 
