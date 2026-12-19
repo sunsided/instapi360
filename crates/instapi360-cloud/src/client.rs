@@ -362,7 +362,7 @@ fn classify(media_type: Option<&str>, name: &str) -> MediaKind {
 }
 
 /// Extract the file parts from a media/detail/download JSON object.
-fn parse_file_parts(v: &Value) -> Vec<FilePart> {
+pub(crate) fn parse_file_parts(v: &Value) -> Vec<FilePart> {
     // `paths` is the download-resolve shape ([{index,name,size,url}]); the
     // others cover detail/upload variants.
     let arr = [
@@ -421,7 +421,7 @@ fn parse_file_parts(v: &Value) -> Vec<FilePart> {
 }
 
 /// Parse a single media object (list/detail item, field names from the live API).
-fn parse_media(v: &Value) -> Option<Media> {
+pub(crate) fn parse_media(v: &Value) -> Option<Media> {
     let id = as_str(v, &["mediaId", "id", "uuid"])?;
     let name = as_str(v, &["mediaName", "name", "fileName"]).unwrap_or_else(|| id.clone());
     let media_type = as_str(v, &["mediaType", "type"]);
@@ -475,7 +475,7 @@ fn parse_media(v: &Value) -> Option<Media> {
 }
 
 /// Parse a list response into a page.
-fn parse_media_page(v: &Value, cursor: &PageCursor) -> Result<MediaPage> {
+pub(crate) fn parse_media_page(v: &Value, cursor: &PageCursor) -> Result<MediaPage> {
     let arr = ["list", "mediaVos", "mediaInfos", "medias", "items"]
         .iter()
         .find_map(|k| v.get(k).and_then(|x| x.as_array()))
@@ -507,7 +507,7 @@ fn fallback_name(url: &str, default: &str) -> String {
 
 /// Replace every `http://` or `https://` URL in `s` with `<url>`, so signed
 /// query strings never reach logs or terminals.
-fn redact_urls(s: &str) -> String {
+pub(crate) fn redact_urls(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     loop {

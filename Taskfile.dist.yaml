@@ -5,6 +5,12 @@ version: '3'
 # PROFILE=release, e.g. `task build PROFILE=release`.
 # Keep `ci` in sync with .github/workflows/ci.yml: same checks, same flags.
 
+includes:
+  fuzz:
+    taskfile: fuzz/Taskfile.dist.yaml
+    dir: fuzz
+    optional: true
+
 vars:
   PROFILE: '{{ .PROFILE | default "debug" }}'
   PROFILE_FLAG: '{{ if eq .PROFILE "release" }}--release{{ end }}'
@@ -29,12 +35,13 @@ tasks:
     silent: true
 
   build:
-    desc: Build all targets in the workspace (PROFILE=debug|release)
+    desc: Build all targets in the workspace (PROFILE=debug|release), then the fuzz targets
     preconditions:
       - sh: command -v cargo
         msg: "cargo not found - install Rust from https://rustup.rs/"
     cmds:
       - cargo build --workspace --all-targets --all-features {{.PROFILE_FLAG}} {{.CLI_ARGS}}
+      - task: fuzz:build
 
   build:release:
     desc: Compile the workspace in release mode
@@ -82,6 +89,7 @@ tasks:
         msg: "rustfmt not found - rustup component add rustfmt"
     cmds:
       - cargo fmt --all
+      - task: fuzz:fmt
 
   fmt:check:
     desc: Check formatting without modifying files
@@ -254,9 +262,12 @@ tasks:
       - task: test
       - task: deny
       - task: msrv
+      - task: fuzz:build
+      - task: fuzz:lint
 
   clean:
-    desc: Remove build output
+    desc: Remove build output, including fuzz builds (keeps fuzz corpora and crash artifacts)
     cmds:
       - cargo clean
+      - task: fuzz:clean
       - rm -f lcov.info

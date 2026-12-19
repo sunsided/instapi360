@@ -32,6 +32,9 @@ mod client;
 mod config;
 mod download;
 mod error;
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzzing;
 mod model;
 mod session;
 
