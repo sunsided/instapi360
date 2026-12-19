@@ -6,6 +6,7 @@
 [![docs.rs](https://img.shields.io/docsrs/instapi360-cloud)](https://docs.rs/instapi360-cloud)
 [![MSRV](https://img.shields.io/crates/msrv/instapi360-cloud)](https://crates.io/crates/instapi360-cloud)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](https://github.com/sunsided/instapi360#license)
+[![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://github.com/rust-secure-code/safety-dance/)
 
 <!-- START doctoc generated TOC please keep comment here to allow auto update -->
 <!-- DON'T EDIT THIS SECTION, INSTEAD RE-RUN doctoc TO UPDATE -->
