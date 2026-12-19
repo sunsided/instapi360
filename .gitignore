@@ -1,4 +1,5 @@
 /target
+lcov.info
 # RE working data — never commit captured tokens, keys, or footage
 *.flow
 *.har
