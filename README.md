@@ -7,6 +7,28 @@
 [![MSRV](https://img.shields.io/crates/msrv/instapi360-cloud)](https://crates.io/crates/instapi360-cloud)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](https://github.com/sunsided/instapi360#license)
 
+<!-- START doctoc generated TOC please keep comment here to allow auto update -->
+<!-- DON'T EDIT THIS SECTION, INSTEAD RE-RUN doctoc TO UPDATE -->
+
+- [Workspace](#workspace)
+- [Install](#install)
+- [Minimum supported Rust version](#minimum-supported-rust-version)
+- [Build & test](#build--test)
+- [Usage](#usage)
+- [Signing in](#signing-in)
+  - [Browser login (recommended)](#browser-login-recommended)
+  - [Manual token import (no browser)](#manual-token-import-no-browser)
+  - [Staying signed in](#staying-signed-in)
+  - [Signing out](#signing-out)
+  - [Troubleshooting](#troubleshooting)
+- [How it works](#how-it-works)
+- [Design](#design)
+- [Roadmap](#roadmap)
+- [License](#license)
+- [Naming](#naming)
+
+<!-- END doctoc generated TOC please keep comment here to allow auto update -->
+
 A small Rust library (`instapi360-cloud`) and CLI (`instapi360`) to access **your
 own** Insta360 cloud media from the command line: sign in with your existing
 session, list your uploads, and download the **original** camera files
