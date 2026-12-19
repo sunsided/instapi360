@@ -122,7 +122,7 @@ can be embedded in other apps — desktop or mobile — not just this CLI.
 - Media metadata (camera, timestamps, gyro/immersion data) surfaced in `list`.
 
 ## License
-Licensed under either of MIT or Apache-2.0 at your option.
+Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option.
 
 ## Naming
 `instapi360` is a working name and may change; it is not an official product name.
