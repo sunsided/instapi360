@@ -37,12 +37,16 @@ mod error;
 #[cfg(feature = "fuzzing")]
 #[doc(hidden)]
 pub mod fuzzing;
+mod jwt;
 mod model;
+mod parse;
+mod redact;
 mod session;
 
-pub use client::{Client, jwt_exp, session_token_exp};
+pub use client::Client;
 pub use config::{ClientConfig, Platform, Region};
 pub use download::ProgressSink;
 pub use error::{Error, Result};
+pub use jwt::{jwt_exp, session_token_exp};
 pub use model::{Envelope, FilePart, Media, MediaId, MediaKind, MediaPage, PageCursor, Profile};
 pub use session::{Session, SessionStore};

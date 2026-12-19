@@ -6,8 +6,9 @@
 
 use serde_json::Value;
 
-use crate::client::{parse_file_parts, parse_media, parse_media_page, redact_urls};
 use crate::model::PageCursor;
+use crate::parse::{parse_file_parts, parse_media, parse_media_page};
+use crate::redact::redact_urls;
 
 /// Parses `data` as an API response body and runs every JSON shape parser on it.
 ///
