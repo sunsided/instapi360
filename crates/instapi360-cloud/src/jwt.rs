@@ -16,17 +16,21 @@ fn jwt_payload(token: &str) -> Option<Value> {
 }
 
 /// Decode a JWT's `exp` (unix seconds) without verifying the signature.
+#[must_use]
 pub fn jwt_exp(token: &str) -> Option<i64> {
-    jwt_payload(token)?.get("exp").and_then(|x| x.as_i64())
+    jwt_payload(token)?
+        .get("exp")
+        .and_then(serde_json::Value::as_i64)
 }
 
 /// If `token` looks like an Insta360 **session** token (a JWT whose payload
 /// carries `openId`), return its `exp` (unix seconds). Used to pick the real
 /// session token out of arbitrary strings scraped from a browser session.
+#[must_use]
 pub fn session_token_exp(token: &str) -> Option<i64> {
     let p = jwt_payload(token)?;
     if p.get("openId").is_some() {
-        p.get("exp").and_then(|x| x.as_i64())
+        p.get("exp").and_then(serde_json::Value::as_i64)
     } else {
         None
     }

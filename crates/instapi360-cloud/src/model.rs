@@ -106,6 +106,7 @@ pub struct PageCursor {
 
 impl PageCursor {
     /// The cursor for page 1, with `count` items for each page.
+    #[must_use]
     pub fn first(count: u32) -> Self {
         PageCursor { page: 1, count }
     }
@@ -114,6 +115,7 @@ impl PageCursor {
     ///
     /// The page number cannot overflow in practice: a listing stops at the
     /// API's total, which is far below `u32::MAX` pages.
+    #[must_use]
     pub fn next(&self) -> Self {
         PageCursor {
             page: self.page + 1,

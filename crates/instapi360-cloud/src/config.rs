@@ -21,18 +21,20 @@ pub enum Region {
 
 impl Region {
     /// Base origin for the **account/app** API (`/account/*`, `/app/*`).
+    #[must_use]
     pub fn openapi_base(self) -> &'static str {
         match self {
-            Region::Global => "https://openapi-g.insta360.com",
+            // Global and US share the account host; only their media hosts differ.
+            Region::Global | Region::Us => "https://openapi-g.insta360.com",
             Region::Cn => "https://openapi.insta360.com",
             Region::Test => "https://openapi-test.insta360.com",
-            Region::Us => "https://openapi-g.insta360.com",
         }
     }
 
     /// Base origin for the **cloud media** API (`/cloud/service/*`). This is a
     /// different host from the account API — verified: list/download 404 on
     /// openapi-g but serve from the regional `service-*` host.
+    #[must_use]
     pub fn cloud_base(self) -> &'static str {
         match self {
             // "fra" = Frankfurt (OverSea/EU). Other regions' hosts differ; this
@@ -45,6 +47,7 @@ impl Region {
     }
 
     /// Value sent in the `X-MainLand` header (`1` for CN, `0` otherwise).
+    #[must_use]
     pub fn mainland_flag(self) -> &'static str {
         match self {
             Region::Cn => "1",
@@ -67,6 +70,7 @@ pub enum Platform {
 impl Platform {
     /// Value for `x-insta360-platform`. The desktop app sends `pc/windows`
     /// (verbatim from captured requests), not just `windows`.
+    #[must_use]
     pub fn header_value(self) -> &'static str {
         match self {
             Platform::Windows => "pc/windows",
@@ -103,6 +107,7 @@ pub struct ClientConfig {
 impl ClientConfig {
     /// Config for the desktop (`windows`) client. The caller fills in
     /// `equipment_code`.
+    #[must_use]
     pub fn windows(region: Region) -> Self {
         ClientConfig {
             region,

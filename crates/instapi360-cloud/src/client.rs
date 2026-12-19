@@ -86,6 +86,7 @@ impl Client {
 
     /// Access the underlying reqwest client (used by the download path for the
     /// OSS GET, which carries no API headers).
+    #[must_use]
     pub fn http(&self) -> &reqwest::Client {
         &self.http
     }
@@ -155,7 +156,7 @@ impl Client {
         }
 
         let env: Envelope<T> = serde_json::from_str(&text).map_err(|e| Error::Api {
-            code: status.as_u16() as i64,
+            code: i64::from(status.as_u16()),
             message: format!(
                 "bad response from {url} (http {status}): {e}; body: {}",
                 redact_urls(&text.chars().take(200).collect::<String>())

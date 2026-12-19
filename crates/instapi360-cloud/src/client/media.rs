@@ -31,7 +31,7 @@ impl Client {
         let raw: Value = self
             .request(Method::GET, &url, Some(session), &q, None)
             .await?;
-        parse_media_page(&raw, &cursor)
+        Ok(parse_media_page(&raw, &cursor))
     }
 
     /// Fetches the full detail of one media item

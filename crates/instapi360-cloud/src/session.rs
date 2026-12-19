@@ -30,8 +30,9 @@ impl Session {
     }
 
     /// True when the token is known to be expired at `now_unix`.
+    #[must_use]
     pub fn is_expired(&self, now_unix: i64) -> bool {
-        self.expires_at.map(|e| now_unix >= e).unwrap_or(false)
+        self.expires_at.is_some_and(|e| now_unix >= e)
     }
 }
 

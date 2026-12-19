@@ -46,10 +46,34 @@ impl Client {
         W: AsyncWrite + Unpin,
         P: ProgressSink,
     {
+        let Some((resp, skip)) = self.open_range(part, from, &mut progress).await? else {
+            return Ok(());
+        };
+
+        let total = expected_total(part.size, resp.content_length(), from, skip);
+        progress(from, total);
+
+        let (done, left) = stream_body(resp, &mut sink, from, skip, total, &mut progress).await?;
+        check_complete(from, done, left, total)
+    }
+
+    /// Sends the ranged GET for `part` from byte `from` and sorts out the status.
+    ///
+    /// Returns `None` when the part is already complete (`416` at the end of
+    /// the file), else the response and the number of leading body bytes to
+    /// skip. That count is `from` when the server ignored the range and sent
+    /// the whole file (`200`), and `0` for a `206` answer.
+    async fn open_range<P: ProgressSink>(
+        &self,
+        part: &FilePart,
+        from: u64,
+        progress: &mut P,
+    ) -> Result<Option<(reqwest::Response, u64)>> {
         let mut req = self.http().get(&part.url);
         if from > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={from}-"));
         }
+
         let resp = req.send().await?;
         let status = resp.status();
         if status == StatusCode::FORBIDDEN {
@@ -57,70 +81,97 @@ impl Client {
                 "OSS url expired (403) — re-resolve download".into(),
             ));
         }
+
         if from > 0 && status == StatusCode::RANGE_NOT_SATISFIABLE {
             // Nothing exists past `from`: complete, unless the remote is shorter.
             let remote = content_range_total(&resp).or((part.size > 0).then_some(part.size));
-            return match remote {
-                Some(remote) if remote != from => Err(Error::ResumeMismatch {
+            if let Some(remote) = remote.filter(|&remote| remote != from) {
+                return Err(Error::ResumeMismatch {
                     local: from,
                     remote,
-                }),
-                _ => {
-                    progress(from, Some(from));
-                    Ok(())
-                }
-            };
-        }
-        let resp = resp.error_for_status()?;
+                });
+            }
 
-        // A server that ignores `Range` answers 200 with the whole file; drop
-        // the first `from` bytes, which the sink already holds.
-        let mut skip = if status == StatusCode::PARTIAL_CONTENT {
+            progress(from, Some(from));
+            return Ok(None);
+        }
+
+        let resp = resp.error_for_status()?;
+        let skip = if status == StatusCode::PARTIAL_CONTENT {
             0
         } else {
             from
         };
 
-        // Total = declared part size when known, else from the content length.
-        let content_len = resp.content_length();
-        let total = if part.size > 0 {
-            Some(part.size)
-        } else if skip == 0 {
-            content_len.map(|c| c + from)
-        } else {
-            content_len
-        };
+        Ok(Some((resp, skip)))
+    }
+}
 
-        let mut done = from;
+/// The full size of the file in bytes, if known.
+///
+/// The declared part size wins. Otherwise the content length gives it: for a
+/// `206` answer (`skip == 0`) the body starts at `from`, for a `200` answer
+/// the body is the whole file.
+fn expected_total(declared: u64, content_len: Option<u64>, from: u64, skip: u64) -> Option<u64> {
+    if declared > 0 {
+        Some(declared)
+    } else if skip == 0 {
+        content_len.map(|len| len.saturating_add(from))
+    } else {
+        content_len
+    }
+}
+
+/// Writes the response body to `sink` and drops its first `skip` bytes.
+///
+/// Returns the file position after the last byte written (it starts at
+/// `from`) and the count of skip bytes that the body did not supply.
+async fn stream_body<W, P>(
+    resp: reqwest::Response,
+    sink: &mut W,
+    from: u64,
+    mut skip: u64,
+    total: Option<u64>,
+    progress: &mut P,
+) -> Result<(u64, u64)>
+where
+    W: AsyncWrite + Unpin,
+    P: ProgressSink,
+{
+    let mut done = from;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        let cut = usize::try_from(skip).map_or(chunk.len(), |s| s.min(chunk.len()));
+        let (dropped, kept) = chunk.split_at(cut);
+        skip -= dropped.len() as u64;
+        sink.write_all(kept).await?;
+        done = done.saturating_add(kept.len() as u64);
         progress(done, total);
+    }
 
-        let mut stream = resp.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk?;
-            let cut = usize::try_from(skip).map_or(chunk.len(), |s| s.min(chunk.len()));
-            skip -= cut as u64;
-            sink.write_all(&chunk[cut..]).await?;
-            done += (chunk.len() - cut) as u64;
-            progress(done, total);
-        }
-        sink.flush().await?;
+    sink.flush().await?;
+    Ok((done, skip))
+}
 
-        if skip > 0 {
-            return Err(Error::ResumeMismatch {
-                local: from,
-                remote: from - skip,
-            });
-        }
+/// Checks that the download reached the end of the file.
+///
+/// `left` is the count of skip bytes that a full-file (`200`) body did not
+/// supply: then the remote file is shorter than the local one.
+fn check_complete(from: u64, done: u64, left: u64, total: Option<u64>) -> Result<()> {
+    if left > 0 {
+        return Err(Error::ResumeMismatch {
+            local: from,
+            remote: from - left,
+        });
+    }
 
-        if let Some(t) = total {
-            if done < t {
-                return Err(Error::Partial {
-                    got: done,
-                    expected: t,
-                });
-            }
-        }
-        Ok(())
+    match total {
+        Some(expected) if done < expected => Err(Error::Partial {
+            got: done,
+            expected,
+        }),
+        _ => Ok(()),
     }
 }
 
@@ -203,7 +254,7 @@ mod tests {
         .await;
         let (r, sink) = fetch(url, 0, 10).await;
         r.unwrap();
-        assert!(sink.is_empty());
+        assert_eq!(sink, b"");
     }
 
     #[tokio::test]

@@ -67,6 +67,7 @@ impl From<reqwest::Error> for Error {
 
 impl Error {
     /// True when re-authenticating (refresh / re-login) is the right recovery.
+    #[must_use]
     pub fn is_auth(&self) -> bool {
         matches!(self, Error::Auth(_))
     }

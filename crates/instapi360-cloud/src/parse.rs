@@ -1,9 +1,10 @@
 //! Lenient JSON parsers for API responses. Field names and shapes vary across
 //! API versions, so each value is looked up under several keys.
 
+use std::path::Path;
+
 use serde_json::Value;
 
-use crate::error::Result;
 use crate::model::{FilePart, Media, MediaId, MediaKind, MediaPage, PageCursor};
 
 /// The first of `keys` in `v` that holds an unsigned integer, as a JSON number
@@ -37,16 +38,17 @@ pub(crate) fn as_str(v: &Value, keys: &[&str]) -> Option<String> {
 /// The media kind of `name`. The file extension decides first; the API's
 /// `mediaType` decides when the extension is unknown.
 fn classify(media_type: Option<&str>, name: &str) -> MediaKind {
-    let lower = name.to_lowercase();
-    if lower.ends_with(".insv") {
-        return MediaKind::Insv360;
+    let extension = Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        Some("insv") => return MediaKind::Insv360,
+        Some("insp" | "jpg" | "dng") => return MediaKind::Photo,
+        Some("mp4") => return MediaKind::FlatVideo,
+        _ => {}
     }
-    if lower.ends_with(".insp") || lower.ends_with(".jpg") || lower.ends_with(".dng") {
-        return MediaKind::Photo;
-    }
-    if lower.ends_with(".mp4") {
-        return MediaKind::FlatVideo;
-    }
+
     match media_type {
         Some(t) if t.contains("photo") || t.contains("image") => MediaKind::Photo,
         Some(t) if t.contains("video") => MediaKind::FlatVideo,
@@ -124,18 +126,11 @@ pub(crate) fn parse_media(v: &Value) -> Option<Media> {
         &["mediaSize", "downOriginalSize", "fileSize", "file_size"],
     )
     .unwrap_or(0);
-    // Times are unix milliseconds in this API (e.g. createTime 1787429512249).
     let time = as_u64(
         v,
         &["createTime", "mediaTime", "create_time", "upload_time_s"],
     )
-    .map(|u| {
-        if u > 1_000_000_000_000 {
-            (u / 1000) as i64
-        } else {
-            u as i64
-        }
-    });
+    .and_then(unix_seconds);
     let camera = as_str(v, &["cameraType", "camera_name", "cameraName", "camera"]);
 
     // Prefer the download-resolve `paths` (with URLs); otherwise synthesize
@@ -167,8 +162,23 @@ pub(crate) fn parse_media(v: &Value) -> Option<Media> {
     })
 }
 
+/// A timestamp in unix seconds from an API time value.
+///
+/// The API sends unix milliseconds (for example `createTime` 1787429512249),
+/// and some older fields send seconds. Values above 10^12 are milliseconds.
+/// Returns `None` for a value that does not fit an `i64`.
+fn unix_seconds(value: u64) -> Option<i64> {
+    let seconds = if value > 1_000_000_000_000 {
+        value / 1000
+    } else {
+        value
+    };
+
+    i64::try_from(seconds).ok()
+}
+
 /// Parse a list response into a page.
-pub(crate) fn parse_media_page(v: &Value, cursor: &PageCursor) -> Result<MediaPage> {
+pub(crate) fn parse_media_page(v: &Value, cursor: &PageCursor) -> MediaPage {
     let arr = ["list", "mediaVos", "mediaInfos", "medias", "items"]
         .iter()
         .find_map(|k| v.get(k).and_then(|x| x.as_array()))
@@ -178,13 +188,14 @@ pub(crate) fn parse_media_page(v: &Value, cursor: &PageCursor) -> Result<MediaPa
 
     let items: Vec<Media> = arr.iter().filter_map(parse_media).collect();
     let total = as_u64(v, &["total_count", "totalCount", "total", "count"]);
-    let got_so_far = (cursor.page as u64) * (cursor.count as u64);
+    let got_so_far = u64::from(cursor.page) * u64::from(cursor.count);
     let next = match total {
         Some(t) if got_so_far < t && !items.is_empty() => Some(cursor.next()),
-        None if items.len() as u32 == cursor.count => Some(cursor.next()),
+        None if u32::try_from(items.len()) == Ok(cursor.count) => Some(cursor.next()),
         _ => None,
     };
-    Ok(MediaPage { items, total, next })
+
+    MediaPage { items, total, next }
 }
 
 /// The last path segment of `url`, or `default` when it has none. Never taken
@@ -238,7 +249,7 @@ mod tests {
         };
         let next = |v: Value, page: u32| {
             let c = PageCursor { page, count: 2 };
-            parse_media_page(&v, &c).unwrap().next.map(|n| n.page)
+            parse_media_page(&v, &c).next.map(|n| n.page)
         };
         // Total known: more pages until page * count reaches it.
         assert_eq!(
@@ -257,7 +268,7 @@ mod tests {
         assert_eq!(next(serde_json::json!({"list": items(2)}), 1), Some(2));
         assert_eq!(next(serde_json::json!({"list": items(1)}), 2), None);
         // Bare array shape.
-        let page = parse_media_page(&Value::Array(items(2)), &PageCursor::first(2)).unwrap();
+        let page = parse_media_page(&Value::Array(items(2)), &PageCursor::first(2));
         assert_eq!(page.items.len(), 2);
     }
 }
