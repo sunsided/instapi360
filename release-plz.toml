@@ -52,6 +52,14 @@ git_tag_enable = false
 git_release_enable = false
 
 [[package]]
+name = "instapi360"
+version_group = "instapi360"
+# Own tag: the shared v0.1.0 tag predates this crate, so release-plz cannot read
+# it there. The tag does not match the v* publish trigger; the CLI's tag publishes.
+git_tag_name = "instapi360-v{{ version }}"
+git_release_enable = false
+
+[[package]]
 name = "instapi360-cli"
 version_group = "instapi360"
 git_tag_name = "v{{ version }}"

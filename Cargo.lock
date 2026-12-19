@@ -761,6 +761,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "instapi360"
+version = "0.2.0"
+dependencies = [
+ "instapi360-cloud",
+]
+
+[[package]]
 name = "instapi360-cli"
 version = "0.2.0"
 dependencies = [

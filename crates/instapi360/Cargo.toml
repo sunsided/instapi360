@@ -1,0 +1,19 @@
+[package]
+name = "instapi360"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+description = "Access your own Insta360 cloud media: re-exports instapi360-cloud. For the command-line tool, install instapi360-cli."
+categories = ["api-bindings", "multimedia::video"]
+documentation = "https://docs.rs/instapi360"
+
+[lints]
+workspace = true
+
+[dependencies]
+instapi360-cloud = { path = "../instapi360-cloud", version = "0.2.0" }

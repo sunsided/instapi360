@@ -1,5 +1,5 @@
-# Publishes both crates when release-plz pushes the shared vX.Y.Z tag: instapi360-cloud first,
-# then instapi360-cli, which depends on it. Runs in the `crates-io` environment, which only
+# Publishes all crates when release-plz pushes the shared vX.Y.Z tag: instapi360-cloud first,
+# then the instapi360 facade and instapi360-cli, which depend on it. Runs in the `crates-io` environment, which only
 # allows v*.*.* tags.
 # crates.io trusted publishing is bound to this file name and environment: do not rename either.
 # Action refs are tags here; pin with scripts/pin-actions.py.
@@ -56,7 +56,7 @@ jobs:
       - name: Check that the tag matches the workspace version
         run: |
           version="${GITHUB_REF_NAME#v}"
-          for crate in instapi360-cloud instapi360-cli; do
+          for crate in instapi360-cloud instapi360 instapi360-cli; do
             actual="$(cargo metadata --no-deps --format-version 1 \
               | jq -r --arg n "$crate" '.packages[] | select(.name == $n) | .version')"
             if [ "$actual" != "$version" ]; then
@@ -71,7 +71,7 @@ jobs:
         # cargo publish waits until the library is in the index before the CLI publishes.
         run: |
           version="${GITHUB_REF_NAME#v}"
-          for crate in instapi360-cloud instapi360-cli; do
+          for crate in instapi360-cloud instapi360 instapi360-cli; do
             status="$(curl -s -o /dev/null -w '%{http_code}' -A "$GITHUB_REPOSITORY publish workflow" \
               "https://crates.io/api/v1/crates/$crate/$version")"
             if [ "$status" = 200 ]; then

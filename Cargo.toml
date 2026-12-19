@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/instapi360-cloud",
+    "crates/instapi360",
     "crates/instapi360-cli",
 ]
 

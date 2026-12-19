@@ -51,6 +51,7 @@ session, list your uploads, and download the **original** camera files
 | crate | role |
 |-------|------|
 | [![instapi360-cloud](https://img.shields.io/crates/v/instapi360-cloud.svg?label=instapi360-cloud)](https://crates.io/crates/instapi360-cloud) | Async client library: auth, list, resolve, download. rustls-only, I/O injected by the caller (portable, no filesystem assumptions in the core). |
+| [![instapi360](https://img.shields.io/crates/v/instapi360.svg?label=instapi360)](https://crates.io/crates/instapi360) | Facade: re-exports `instapi360-cloud` under the short name. |
 | [![instapi360-cli](https://img.shields.io/crates/v/instapi360-cli.svg?label=instapi360-cli)](https://crates.io/crates/instapi360-cli) | The `instapi360` binary over the library. |
 
 ## Install
@@ -66,7 +67,7 @@ gh attestation verify <archive> --repo sunsided/instapi360
 ```
 
 ## Minimum supported Rust version
-`instapi360-cloud`: Rust 1.83. `instapi360-cli`: Rust 1.85, because the browser login (`chromiumoxide`) needs it. The MSRV may rise in a minor release when a dependency or a language feature needs it; the changelog says so.
+`instapi360-cloud` and `instapi360`: Rust 1.83. `instapi360-cli`: Rust 1.85, because the browser login (`chromiumoxide`) needs it. The MSRV may rise in a minor release when a dependency or a language feature needs it; the changelog says so.
 
 ## Build & test
 ```sh
