@@ -8,9 +8,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// All failures the client can surface.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// Transport-level failure (DNS, TLS, connection, timeout).
+    /// Transport-level failure (DNS, TLS, connection, timeout). The URL is
+    /// stripped, so signed download links never reach logs.
     #[error("http transport error: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(#[source] reqwest::Error),
 
     /// The API returned a non-zero `code`/`errCode` in its JSON envelope.
     #[error("api error {code}: {message}")]
@@ -20,9 +21,10 @@ pub enum Error {
     #[error("auth error: {0}")]
     Auth(String),
 
-    /// Request-signing failed or the signing scheme is not yet configured.
-    #[error("signing error: {0}")]
-    Signing(String),
+    /// A request header name or value is invalid (e.g. a token with control
+    /// characters).
+    #[error("invalid header: {0}")]
+    Header(String),
 
     /// A response body could not be decoded into the expected shape.
     #[error("decode error: {0}")]
@@ -36,17 +38,16 @@ pub enum Error {
     #[error("partial download: got {got} of {expected} bytes")]
     Partial { got: u64, expected: u64 },
 
-    /// A downloaded part failed its MD5 integrity check.
-    #[error("checksum mismatch for {file}: expected {expected}, got {got}")]
-    Checksum {
-        file: String,
-        expected: String,
-        got: String,
-    },
+    /// A resume started from a local file that does not match the remote one
+    /// (the local file is longer than the remote file).
+    #[error("cannot resume: local file has {local} bytes, remote has {remote}")]
+    ResumeMismatch { local: u64, remote: u64 },
+}
 
-    /// A malformed or unexpected URL.
-    #[error("invalid url: {0}")]
-    Url(#[from] url::ParseError),
+impl From<reqwest::Error> for Error {
+    fn from(e: reqwest::Error) -> Self {
+        Error::Http(e.without_url())
+    }
 }
 
 impl Error {
@@ -68,7 +69,7 @@ mod tests {
             message: "m".into()
         }
         .is_auth());
-        assert!(!Error::Signing("s".into()).is_auth());
+        assert!(!Error::Header("s".into()).is_auth());
     }
 
     #[test]
@@ -89,16 +90,16 @@ mod tests {
             .to_string(),
             "partial download: got 1 of 2 bytes"
         );
-        let c = Error::Checksum {
-            file: "f".into(),
-            expected: "a".into(),
-            got: "b".into(),
-        };
-        assert!(c.to_string().contains("f") && c.to_string().contains("expected a"));
+        assert_eq!(
+            Error::ResumeMismatch {
+                local: 3,
+                remote: 2
+            }
+            .to_string(),
+            "cannot resume: local file has 3 bytes, remote has 2"
+        );
         let io: Error = std::io::Error::other("disk").into();
         assert!(io.to_string().starts_with("io error"));
-        let u: Error = url::Url::parse("not a url").unwrap_err().into();
-        assert!(u.to_string().starts_with("invalid url"));
         let d: Error = serde_json::from_str::<u8>("x").unwrap_err().into();
         assert!(d.to_string().starts_with("decode error"));
     }

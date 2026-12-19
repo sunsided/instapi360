@@ -37,7 +37,7 @@ instapi360 login
 # 1b. …or paste a token you already have
 instapi360 import-token "<session-token>"
 
-# 2. use it — equipment code auto-detects your host and is remembered
+# 2. use it — a random equipment code is generated once and remembered
 instapi360 whoami
 instapi360 list --all
 instapi360 download <mediaId> --out ./footage      # grabs all parts (.insv + .lrv)

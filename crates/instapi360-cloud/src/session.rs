@@ -13,8 +13,6 @@ use serde::{Deserialize, Serialize};
 pub struct Session {
     /// Sent as `X-User-Token`.
     pub user_token: String,
-    /// Used with `/account/v2/refreshToken` to mint a fresh `user_token`.
-    pub refresh_token: Option<String>,
     /// Unix seconds at which `user_token` expires, if known.
     pub expires_at: Option<i64>,
     /// The account id this session belongs to (for cache/scoping).
@@ -26,7 +24,6 @@ impl Session {
     pub fn from_token(user_token: impl Into<String>) -> Self {
         Session {
             user_token: user_token.into(),
-            refresh_token: None,
             expires_at: None,
             user_id: None,
         }
@@ -62,20 +59,23 @@ mod tests {
     }
 
     #[test]
+    fn old_session_file_with_refresh_token_still_loads() {
+        let s: Session = serde_json::from_str(
+            r#"{"user_token":"t","refresh_token":null,"expires_at":1,"user_id":null}"#,
+        )
+        .unwrap();
+        assert_eq!((s.user_token.as_str(), s.expires_at), ("t", Some(1)));
+    }
+
+    #[test]
     fn json_round_trip() {
         let mut s = Session::from_token("t");
-        s.refresh_token = Some("r".into());
         s.expires_at = Some(5);
         s.user_id = Some("u".into());
         let back: Session = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(
-            (
-                back.user_token,
-                back.refresh_token,
-                back.expires_at,
-                back.user_id
-            ),
-            ("t".into(), Some("r".into()), Some(5), Some("u".into()))
+            (back.user_token, back.expires_at, back.user_id),
+            ("t".into(), Some(5), Some("u".into()))
         );
     }
 }
