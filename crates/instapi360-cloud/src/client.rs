@@ -150,8 +150,11 @@ impl Client {
         if !env.is_ok() {
             let code = env.code.unwrap_or(-1);
             // The API uses a dedicated code for token expiry; treat as auth.
-            let msg = redact_urls(&env.message.unwrap_or_default());
-            if code == 401 || msg.to_lowercase().contains("token") {
+            let raw = env.message.unwrap_or_default();
+            // Classify on the raw text: redaction could remove the "token" hint.
+            let is_auth = code == 401 || raw.to_lowercase().contains("token");
+            let msg = redact_urls(&raw);
+            if is_auth {
                 return Err(Error::Auth(format!("api code {code}: {msg}")));
             }
             return Err(Error::Api { code, message: msg });
@@ -539,5 +542,8 @@ mod part_tests {
         assert_eq!(s, "a <url> b \"<url>\" c");
         assert!(!s.contains("Signature"));
         assert_eq!(redact_urls("no urls"), "no urls");
+        // JSON-escaped separators do not end a URL, so trailing parameters go too.
+        let s = redact_urls(r#"{"u":"https://x/a?S=1\u0026B=2&C=3;D=4"}"#);
+        assert_eq!(s, r#"{"u":"<url>"}"#);
     }
 }
